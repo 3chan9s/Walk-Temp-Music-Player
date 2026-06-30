@@ -1,0 +1,1 @@
+{"name":"Walk Tempo Music Player","description":"歩くテンポや歩数に合わせて音楽の再生速度を同期させ、Spotify APIのBPM情報をベースに最適な曲の検索や再生を行うフィットネス音楽プレイヤー。","requestFramePermissions":["geolocation"],"majorCapabilities":["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]}
