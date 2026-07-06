@@ -29,12 +29,11 @@ export default function App() {
   const [spotifyConfigured, setSpotifyConfigured] = useState<boolean>(false);
 
   // Sensor states
-  const [isMotionActive, setIsMotionActive] = useState<boolean>(false);
+  const [isMotionActive, setIsMotionActive] = useState<boolean>(true);
   const [isGpsActive, setIsGpsActive] = useState<boolean>(false);
   const [isSimulatedDriftActive, setIsSimulatedDriftActive] = useState<boolean>(false);
 
-  // Tapping state array for Tap-to-SPM
-  const [tapTimes, setTapTimes] = useState<number[]>([]);
+
 
   // Music Player state representation
   const [playerState, setPlayerState] = useState<PlayerState>({
@@ -340,8 +339,41 @@ export default function App() {
         }
       }
     } else {
-      // Play
-      loadAndPlayTrack(playerState.activeTrack, true);
+      // Play (Resume)
+      setPlayerState((prev) => ({ ...prev, isPlaying: true }));
+      
+      if (spotifyDeviceId && !playerState.activeTrack.id.startsWith("local-")) {
+        if (spotifyPlayer) {
+          spotifyPlayer.resume().catch((err: any) => console.error("Failed to resume SDK", err));
+        } else {
+          fetch("/api/spotify/play", {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ device_id: spotifyDeviceId })
+          }).catch(err => console.error("Failed to resume SDK via API", err));
+        }
+      } else {
+        audioRef.current.play();
+        if (playerState.activeTrack.id === "local-metronome") {
+           synthRef.current.start(targetSpm);
+        } else {
+           synthRef.current.stop();
+        }
+        
+        if (fakeProgressTimer.current) {
+          clearInterval(fakeProgressTimer.current);
+        }
+        fakeProgressTimer.current = setInterval(() => {
+          setPlayerState((prev) => {
+            const nextTime = prev.currentTime + 1;
+            return {
+              ...prev,
+              currentTime: nextTime,
+              progress: prev.duration > 0 ? (nextTime / prev.duration) * 100 : 0
+            };
+          });
+        }, 1000);
+      }
     }
   };
 
@@ -516,37 +548,7 @@ export default function App() {
     }
   }, [targetSpm, playerState.activeTrack?.id, autoSync]);
 
-  // Tap-to-SPM pace calculator
-  const handleTapPace = () => {
-    const now = Date.now();
-    const newTaps = [...tapTimes, now];
 
-    // Reset buffer if last tap was more than 3 seconds ago
-    if (tapTimes.length > 0 && now - tapTimes[tapTimes.length - 1] > 3000) {
-      setTapTimes([now]);
-      return;
-    }
-
-    // Keep only last 6 taps for moving average window
-    if (newTaps.length > 6) {
-      newTaps.shift();
-    }
-
-    setTapTimes(newTaps);
-
-    if (newTaps.length >= 2) {
-      const deltas = [];
-      for (let i = 1; i < newTaps.length; i++) {
-        deltas.push(newTaps[i] - newTaps[i - 1]);
-      }
-      const avgDelta = deltas.reduce((s, v) => s + v, 0) / deltas.length;
-      const bpmResult = Math.round(60000 / avgDelta);
-
-      if (bpmResult >= 60 && bpmResult <= 180) {
-        setTargetSpm(bpmResult);
-      }
-    }
-  };
 
   // GPS Speed mapping trigger
   useEffect(() => {
@@ -674,7 +676,34 @@ export default function App() {
 
   const currentGait = getActiveGait(targetSpm);
 
-  return (
+  const handleMotionToggle = async () => {
+    if (!isMotionActive) {
+      if (typeof (DeviceMotionEvent as any)?.requestPermission === 'function') {
+        try {
+          const permissionState = await (DeviceMotionEvent as any).requestPermission();
+          if (permissionState === 'granted') {
+            setIsMotionActive(true);
+            setIsGpsActive(false);
+            setIsSimulatedDriftActive(false);
+          } else {
+            alert('加速度センサーへのアクセスが拒否されました。iPhoneの設定からSafariのモーションアクセスを許可してください。');
+          }
+        } catch (error) {
+          console.error(error);
+          alert('加速度センサーへのアクセス許可の取得に失敗しました。HTTPS通信（ローカル環境の場合はngrokやlocaltunnel）を利用しているか確認してください。');
+        }
+      } else {
+        // Non-iOS 13+ devices
+        setIsMotionActive(true);
+        setIsGpsActive(false);
+        setIsSimulatedDriftActive(false);
+      }
+    } else {
+      setIsMotionActive(false);
+    }
+  };
+
+return (
     <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col antialiased font-sans" id="app-root-container">
       
       {/* Header Banner */}
@@ -739,28 +768,7 @@ export default function App() {
                 </span>
               </div>
             </div>
-
-            {/* Tap-to-SPM rhythm trigger. Big physical target! */}
             <div className="space-y-4">
-              <button
-                onClick={handleTapPace}
-                className="w-full bg-slate-950 hover:bg-slate-850 active:bg-slate-900 border-2 border-slate-800 hover:border-emerald-500/40 text-slate-200 px-5 py-4 rounded-xl flex items-center justify-between text-left transition-all transform active:scale-99 cursor-pointer group shadow-inner font-sans"
-              >
-                <div className="flex items-center gap-3">
-                  <div className="p-2.5 rounded-lg bg-emerald-500/10 text-emerald-400 group-hover:bg-emerald-500/20 transition-all">
-                    <Footprints className="w-5 h-5 absolute opacity-0 scale-50 group-active:opacity-100 group-active:scale-110 transition-all duration-100" />
-                    <Activity className="w-5 h-5 group-active:opacity-0 group-active:scale-50 transition-all duration-100" />
-                  </div>
-                  <div>
-                    <h4 className="font-bold text-xs text-slate-200">タップして歩数を入力 (TAP TO PACE)</h4>
-                    <p className="text-[10px] text-slate-400 mt-0.5">足が地面に付いた瞬間に連打してSPMを瞬時に算出</p>
-                  </div>
-                </div>
-                <div className="h-6 px-2 rounded bg-emerald-500/10 border border-emerald-500/20 text-[10px] font-mono text-emerald-300 flex items-center justify-center font-bold">
-                  {tapTimes.length > 0 ? `${tapTimes.length}回タップ` : "TAP"}
-                </div>
-              </button>
-
               <div className="space-y-2">
                 <div className="flex justify-between items-center text-xs">
                   <span className="text-slate-400">マニュアル調整 (SPM):</span>
@@ -774,7 +782,6 @@ export default function App() {
                   value={targetSpm}
                   onChange={(e) => {
                     setTargetSpm(parseInt(e.target.value));
-                    setTapTimes([]); // reset manual tap count back online
                   }}
                   className="w-full h-1.5 bg-slate-950 rounded-lg appearance-none cursor-pointer accent-emerald-500 hover:accent-emerald-400 shadow-inner"
                 />
@@ -789,7 +796,6 @@ export default function App() {
                       key={preset.type}
                       onClick={() => {
                         setTargetSpm(preset.spm);
-                        setTapTimes([]);
                       }}
                       className={`py-2 px-1 rounded-lg border text-center transition-all cursor-pointer flex flex-col items-center gap-1 ${
                         isActive
@@ -817,11 +823,7 @@ export default function App() {
             <div className="space-y-2.5">
               {/* iPhone / Android Motion Step counting toggle */}
               <button
-                onClick={() => {
-                  setIsMotionActive(!isMotionActive);
-                  setIsGpsActive(false); // mutually exclusive
-                  setIsSimulatedDriftActive(false);
-                }}
+                onClick={handleMotionToggle}
                 className={`w-full p-3.5 rounded-xl border flex items-center justify-between cursor-pointer transition-all ${
                   isMotionActive
                     ? "bg-emerald-500/10 border-emerald-500/40 text-emerald-300"

@@ -40,7 +40,7 @@ export default function TrackFinder({
   spotifyConfigured,
   isPlaying
 }: TrackFinderProps) {
-  const [activeTab, setActiveTab] = useState<"curated" | "my-playlists" | "spotify-search">("curated");
+  const [activeTab, setActiveTab] = useState<"curated" | "my-playlists" | "spotify-search">("my-playlists");
   const [searchQuery, setSearchQuery] = useState("");
     const [spotifyTracks, setSpotifyTracks] = useState<Track[]>([]);
   const [spotifyArtists, setSpotifyArtists] = useState<SpotifyArtist[]>([]);
@@ -338,13 +338,13 @@ export default function TrackFinder({
                         {playlistsError}
                       </div>
                     )}
-                    <div className="grid grid-cols-3 gap-3">
+                    <div className="grid grid-cols-2 gap-3">
                       {playlists.map(p => (
-                        <div key={p.id} onClick={() => loadPlaylistTracks(p)} className="bg-slate-800 p-3 rounded-xl cursor-pointer hover:bg-slate-700 transition-colors">
-                          <img src={p.image || "https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?w=100"} alt="Cover" className="w-full aspect-square rounded-lg object-cover mb-2" />
-                          <h4 className="font-bold text-sm truncate">{p.name}</h4>
-                          <p className="text-xs text-slate-400">{p.tracksCount} tracks</p>
-                        </div>
+                          <div key={p.id} onClick={() => loadPlaylistTracks(p)} className="bg-slate-800 p-3 rounded-xl cursor-pointer hover:bg-slate-700 transition-colors">
+                            <img src={p.image || "https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?w=100"} alt="Cover" className="w-full aspect-square rounded-lg object-cover mb-2" />
+                            <h4 className="font-bold text-sm truncate">{p.name}</h4>
+                            <p className="text-xs text-slate-400">{p.tracksCount} tracks</p>
+                          </div>
                       ))}
                     </div>
                   </>
@@ -371,7 +371,7 @@ export default function TrackFinder({
             ) : searchError ? (
               <div className="p-4 bg-red-500/20 border border-red-500/30 text-red-400 rounded-lg text-sm">{searchError}</div>
             ) : spotifyArtists.length > 0 ? (
-              <div className="grid grid-cols-3 gap-3">
+              <div className="grid grid-cols-2 gap-3">
                 {spotifyArtists.map(artist => (
                   <div 
                     key={artist.id} 

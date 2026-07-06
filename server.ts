@@ -423,13 +423,16 @@ async function startServer() {
 
       const data = await playlistsRes.json();
       console.log(`Successfully fetched ${data.items?.length || 0} playlists for user`);
+      if (data.items?.length > 0) {
+        console.log(`Debug playlist 0 tracks property:`, JSON.stringify(data.items[0].tracks));
+      }
       
       let formatted = (data.items || []).map((p: any) => ({
         id: p.id,
         name: p.name,
         description: p.description || "Spotify Playlist",
         image: p.images?.[0]?.url || "https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?auto=format&fit=crop&q=80&w=250&h=250",
-        tracksCount: p.tracks?.total !== undefined ? p.tracks.total : 0,
+        tracksCount: (typeof p.tracks?.total === "number") ? p.tracks.total : (Array.isArray(p.tracks?.items) ? p.tracks.items.length : (Array.isArray(p.tracks) ? p.tracks.length : 0)),
         ownerId: p.owner?.id || "",
         ownerName: p.owner?.display_name || p.owner?.id || ""
       }));
