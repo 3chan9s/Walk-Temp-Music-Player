@@ -221,39 +221,41 @@ export default function App() {
       };
     });
 
-    // 1. Premium Spotify SDK Playback
-    if (spotifyDeviceId && !track.id.startsWith("local-")) {
+    // 1. Premium Spotify Playback (via SDK or API)
+    const isSpotifyTrack = !track.id.startsWith("local-") && !track.id.startsWith("sandbox-") && !track.id.startsWith("demo-");
+    if (spotifyConfigured && isSpotifyTrack) {
       audioRef.current.pause();
       synthRef.current.stop();
       
       let sdkSuccess = false;
       if (shouldPlayNow) {
         try {
+          const bodyPayload = spotifyDeviceId 
+            ? { device_id: spotifyDeviceId, uris: [`spotify:track:${track.id}`] }
+            : { uris: [`spotify:track:${track.id}`] };
+
           const res = await fetch("/api/spotify/play", {
             method: "PUT",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ 
-              device_id: spotifyDeviceId, 
-              uris: [`spotify:track:${track.id}`] 
-            })
+            body: JSON.stringify(bodyPayload)
           });
           
           if (res.ok) {
             sdkSuccess = true;
             setPlayerState((prev) => ({ ...prev, isPlaying: true }));
           } else {
-            console.warn("Spotify SDK playback API error, falling back to preview...", await res.text());
+            console.warn("Spotify playback API error, falling back to preview...", await res.text());
           }
         } catch (err) {
-          console.error("Spotify SDK playback failed, falling back...", err);
+          console.error("Spotify playback API failed, falling back...", err);
         }
-        
-        if (sdkSuccess) return;
-        // If SDK failed, fall through to classical preview playback
       } else {
-        setPlayerState((prev) => ({ ...prev, isPlaying: false }));
-        return;
+        // If paused, we assume it's loaded and ready
+        sdkSuccess = true; 
       }
+      
+      if (sdkSuccess) return;
+      // If SDK failed, fall through to classical preview playback
     }
 
     if (track.previewUrl) {
@@ -320,59 +322,52 @@ export default function App() {
   const handlePlayPause = async () => {
     if (!audioRef.current || !synthRef.current || !playerState.activeTrack) return;
 
+    const isSpotifyTrack = !playerState.activeTrack.id.startsWith("local-") && !playerState.activeTrack.id.startsWith("sandbox-") && !playerState.activeTrack.id.startsWith("demo-");
+
     if (playerState.isPlaying) {
       // Pause
       setPlayerState((prev) => ({ ...prev, isPlaying: false }));
       
-      if (spotifyDeviceId && !playerState.activeTrack.id.startsWith("local-")) {
-        await fetch("/api/spotify/pause", {
+      if (spotifyConfigured && isSpotifyTrack) {
+        const bodyPayload = spotifyDeviceId ? { device_id: spotifyDeviceId } : {};
+        const res = await fetch("/api/spotify/pause", {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ device_id: spotifyDeviceId })
-        }).catch(err => console.error("Failed to pause SDK", err));
-      } else {
-        audioRef.current.pause();
-        synthRef.current.stop();
-        if (fakeProgressTimer.current) {
-          clearInterval(fakeProgressTimer.current);
-          fakeProgressTimer.current = null;
-        }
+          body: JSON.stringify(bodyPayload)
+        });
+        if (res.ok) return;
+      }
+      
+      audioRef.current.pause();
+      synthRef.current.stop();
+      if (fakeProgressTimer.current) {
+        clearInterval(fakeProgressTimer.current);
+        fakeProgressTimer.current = null;
       }
     } else {
       // Play (Resume)
       setPlayerState((prev) => ({ ...prev, isPlaying: true }));
       
-      if (spotifyDeviceId && !playerState.activeTrack.id.startsWith("local-")) {
+      if (spotifyConfigured && isSpotifyTrack) {
         if (spotifyPlayer) {
-          spotifyPlayer.resume().catch((err: any) => console.error("Failed to resume SDK", err));
+          spotifyPlayer.resume().catch((err) => console.error("Failed to resume SDK", err));
+          return;
         } else {
-          fetch("/api/spotify/play", {
+          const bodyPayload = spotifyDeviceId ? { device_id: spotifyDeviceId } : {};
+          const res = await fetch("/api/spotify/play", {
             method: "PUT",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ device_id: spotifyDeviceId })
-          }).catch(err => console.error("Failed to resume SDK via API", err));
-        }
-      } else {
-        audioRef.current.play();
-        if (playerState.activeTrack.id === "local-metronome") {
-           synthRef.current.start(targetSpm);
-        } else {
-           synthRef.current.stop();
-        }
-        
-        if (fakeProgressTimer.current) {
-          clearInterval(fakeProgressTimer.current);
-        }
-        fakeProgressTimer.current = setInterval(() => {
-          setPlayerState((prev) => {
-            const nextTime = prev.currentTime + 1;
-            return {
-              ...prev,
-              currentTime: nextTime,
-              progress: prev.duration > 0 ? (nextTime / prev.duration) * 100 : 0
-            };
+            body: JSON.stringify(bodyPayload)
           });
-        }, 1000);
+          if (res.ok) return;
+        }
+      }
+      
+      audioRef.current.play().catch(e => console.error(e));
+      if (playerState.activeTrack.id === "local-metronome") {
+         synthRef.current.start(targetSpm);
+      } else {
+         synthRef.current.stop();
       }
     }
   };

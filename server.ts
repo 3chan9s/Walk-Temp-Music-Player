@@ -286,7 +286,11 @@ async function startServer() {
     
     const { device_id, uris } = req.body;
     try {
-      const response = await fetch(`https://api.spotify.com/v1/me/player/play?device_id=${device_id}`, {
+      const url = device_id 
+        ? `https://api.spotify.com/v1/me/player/play?device_id=${device_id}`
+        : `https://api.spotify.com/v1/me/player/play`;
+        
+      const response = await fetch(url, {
         method: 'PUT',
         headers: { 
           "Authorization": `Bearer ${userToken}`,
@@ -309,7 +313,11 @@ async function startServer() {
     
     const { device_id } = req.body;
     try {
-      const response = await fetch(`https://api.spotify.com/v1/me/player/pause?device_id=${device_id}`, {
+      const url = device_id 
+        ? `https://api.spotify.com/v1/me/player/pause?device_id=${device_id}`
+        : `https://api.spotify.com/v1/me/player/pause`;
+        
+      const response = await fetch(url, {
         method: 'PUT',
         headers: { "Authorization": `Bearer ${userToken}` }
       });
