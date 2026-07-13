@@ -56,6 +56,7 @@ export default function App() {
   const synthRef = useRef<RhythmicSynth | null>(null);
   const gpsWatchId = useRef<number | null>(null);
   const fakeProgressTimer = useRef<NodeJS.Timeout | null>(null);
+  const pendingPlaylistTracks = useRef<Track[] | null>(null);
   const nextTrackRef = useRef<() => void>(() => {});
 
   // Spotify SDK References
@@ -97,6 +98,12 @@ export default function App() {
         const token = data.token;
         
         window.onSpotifyWebPlaybackSDKReady = () => {
+          const isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
+          if (isMobile) {
+            console.log("Mobile browser detected: Disabled Spotify Web Playback SDK to prevent immediate track skipping.");
+            return;
+          }
+
           const player = new window.Spotify.Player({
             name: 'Walk Tempo Music Player',
             getOAuthToken: (cb: any) => { cb(token); },
@@ -110,17 +117,8 @@ export default function App() {
 
           player.addListener('player_state_changed', (state: any) => {
             if (!state) return;
-
-            // Determine if track ended naturally (position 0, paused, and not resuming)
-            // Removed previous_tracks.length > 0 check because it fails when we play single tracks via URIs array
-            const ended = state.paused && state.position === 0 && 
-                          state.restrictions.disallow_resuming_reasons && 
-                          state.restrictions.disallow_resuming_reasons.includes("not_paused");
-            
-            if (ended) {
-              console.log("Spotify SDK track ended!");
-              if (nextTrackRef.current) nextTrackRef.current();
-            }
+            // We rely on the polling interval below to detect track end safely,
+            // as this event fires prematurely when loading new single tracks.
           });
 
           player.addListener('ready', ({ device_id }: any) => {
@@ -199,7 +197,6 @@ export default function App() {
   const loadAndPlayTrack = async (track: Track, shouldPlayNow = playerState.isPlaying) => {
     if (!audioRef.current || !synthRef.current) return;
 
-    // Reset synthetic progress timer if active
     if (fakeProgressTimer.current) {
       clearInterval(fakeProgressTimer.current);
       fakeProgressTimer.current = null;
@@ -221,13 +218,34 @@ export default function App() {
       };
     });
 
-    // 1. Premium Spotify Playback (via SDK or API)
+    audioRef.current.pause();
+    synthRef.current.stop();
+
+    if (track.previewUrl) {
+      audioRef.current.src = track.previewUrl;
+      audioRef.current.load();
+      audioRef.current.playbackRate = 1.0;
+    } else {
+      audioRef.current.src = "";
+      let virtualDurationSec = 180;
+      setPlayerState((prev) => ({
+        ...prev,
+        duration: virtualDurationSec,
+      }));
+    }
+
+    // FIRE PLAY IMMEDIATELY to satisfy iOS gesture requirement
+    let audioPlayPromise: Promise<void> | null = null;
+    if (shouldPlayNow && track.previewUrl) {
+       audioPlayPromise = audioRef.current.play().catch(e => {
+         console.error("Audio playback interrupted", e);
+         setPlayerState((prev) => ({ ...prev, isPlaying: false }));
+       });
+       setPlayerState((prev) => ({ ...prev, isPlaying: true }));
+    }
+
     const isSpotifyTrack = !track.id.startsWith("local-") && !track.id.startsWith("sandbox-") && !track.id.startsWith("demo-");
     if (spotifyConfigured && isSpotifyTrack) {
-      audioRef.current.pause();
-      synthRef.current.stop();
-      
-      let sdkSuccess = false;
       if (shouldPlayNow) {
         try {
           const bodyPayload = spotifyDeviceId 
@@ -241,8 +259,13 @@ export default function App() {
           });
           
           if (res.ok) {
-            sdkSuccess = true;
-            setPlayerState((prev) => ({ ...prev, isPlaying: true }));
+            // Spotify successfully took over, pause the HTML5 preview
+            if (audioPlayPromise) {
+               audioPlayPromise.then(() => audioRef.current?.pause()).catch(() => {});
+            } else {
+               audioRef.current.pause();
+            }
+            return;
           } else {
             console.warn("Spotify playback API error, falling back to preview...", await res.text());
           }
@@ -250,77 +273,56 @@ export default function App() {
           console.error("Spotify playback API failed, falling back...", err);
         }
       } else {
-        // If paused, we assume it's loaded and ready
-        sdkSuccess = true; 
+        return; 
       }
-      
-      if (sdkSuccess) return;
-      // If SDK failed, fall through to classical preview playback
     }
 
-    if (track.previewUrl) {
-      // 2. Classical HTML5 Audio track with preview
-      synthRef.current.stop();
-      audioRef.current.src = track.previewUrl;
-      audioRef.current.load();
-
-      // Disable rate stretching completely for Auto DJ mode
-      audioRef.current.playbackRate = 1.0;
-
-      if (shouldPlayNow) {
-        audioRef.current.play()
-          .then(() => setPlayerState((prev) => ({ ...prev, isPlaying: true })))
-          .catch((e) => {
-            console.error("Audio playback interrupted", e);
-            setPlayerState((prev) => ({ ...prev, isPlaying: false }));
-          });
-      }
-    } else {
-      // 3. Fallback: Procedural Web Audio Synth for songs with no direct preview
-      audioRef.current.pause();
-      audioRef.current.src = "";
-
-      // Setup simulated progress updates so the scrubber increments realistically
-      let virtualDurationSec = 180; // 3 minutes mock length
-      let virtualCurrentSec = 0;
-
-      setPlayerState((prev) => ({
-        ...prev,
-        activeTrack: track,
-        currentTime: 0,
-        progress: 0,
-        duration: virtualDurationSec,
-        playbackRate: 1.0,
-        isSyncing: true,
-      }));
-
-      if (shouldPlayNow) {
-        synthRef.current.stop();
+    if (shouldPlayNow) {
+      if (!track.previewUrl) {
         synthRef.current.start(targetSpm);
         setPlayerState((prev) => ({ ...prev, isPlaying: true }));
-
+        let virtualCurrentSec = 0;
         fakeProgressTimer.current = setInterval(() => {
           virtualCurrentSec += 1;
-          if (virtualCurrentSec >= virtualDurationSec) {
+          if (virtualCurrentSec >= 180) {
             handleNextTrack();
           } else {
             setPlayerState((prev) => ({
               ...prev,
               currentTime: virtualCurrentSec,
-              progress: virtualCurrentSec / virtualDurationSec,
+              progress: virtualCurrentSec / 180,
             }));
           }
         }, 1000);
-      } else {
-        synthRef.current.stop();
-        setPlayerState((prev) => ({ ...prev, isPlaying: false }));
       }
+    } else {
+      setPlayerState((prev) => ({ ...prev, isPlaying: false }));
     }
   };
 
   // Play/Pause Action
   const handlePlayPause = async () => {
-    if (!audioRef.current || !synthRef.current || !playerState.activeTrack) return;
+    if (!audioRef.current || !synthRef.current) return;
+
+    if (!playerState.isPlaying && pendingPlaylistTracks.current && pendingPlaylistTracks.current.length > 0) {
+      // Pick best track from pending playlist
+      let bestTrack = pendingPlaylistTracks.current[0];
+      let minDiff = 999;
+      pendingPlaylistTracks.current.forEach((t: Track) => {
+        const diff = Math.abs((t.bpm || 120) - targetSpm);
+        if (diff < minDiff) {
+          minDiff = diff;
+          bestTrack = t;
+        }
+      });
+      const pool = pendingPlaylistTracks.current;
+      pendingPlaylistTracks.current = null; // clear it
+      setCurrentPlaylistTracks(pool);
+      loadAndPlayTrack(bestTrack, true);
+      return;
+    }
+
+    if (!playerState.activeTrack) return;
 
     const isSpotifyTrack = !playerState.activeTrack.id.startsWith("local-") && !playerState.activeTrack.id.startsWith("sandbox-") && !playerState.activeTrack.id.startsWith("demo-");
 
@@ -348,22 +350,38 @@ export default function App() {
       // Play (Resume)
       setPlayerState((prev) => ({ ...prev, isPlaying: true }));
       
+      let audioPlayPromise: Promise<void> | null = null;
+      if (audioRef.current.src && !audioRef.current.src.endsWith(window.location.host + '/')) {
+        audioPlayPromise = audioRef.current.play().catch(e => console.error(e));
+      }
+
       if (spotifyConfigured && isSpotifyTrack) {
-        if (spotifyPlayer) {
-          spotifyPlayer.resume().catch((err) => console.error("Failed to resume SDK", err));
+        if (spotifyPlayer && playerState.currentTime > 0) {
+          spotifyPlayer.resume().then(() => {
+             if (audioPlayPromise) audioPlayPromise.then(() => audioRef.current?.pause()).catch(() => {});
+          }).catch((err) => console.error("Failed to resume SDK", err));
           return;
         } else {
-          const bodyPayload = spotifyDeviceId ? { device_id: spotifyDeviceId } : {};
+          const bodyPayload: any = spotifyDeviceId ? { device_id: spotifyDeviceId } : {};
+          if (playerState.currentTime === 0) {
+            bodyPayload.uris = [`spotify:track:${playerState.activeTrack.id}`];
+          }
           const res = await fetch("/api/spotify/play", {
             method: "PUT",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(bodyPayload)
           });
-          if (res.ok) return;
+          if (res.ok) {
+             if (audioPlayPromise) {
+               audioPlayPromise.then(() => audioRef.current?.pause()).catch(() => {});
+             } else {
+               audioRef.current.pause();
+             }
+             return;
+          }
         }
       }
       
-      audioRef.current.play().catch(e => console.error(e));
       if (playerState.activeTrack.id === "local-metronome") {
          synthRef.current.start(targetSpm);
       } else {
@@ -421,6 +439,106 @@ export default function App() {
 
     return () => clearInterval(interval);
   }, [spotifyPlayer, playerState.isPlaying, spotifyDeviceId, playerState.activeTrack?.id]);
+
+  // REST API Polling for Mobile (where SDK is disabled)
+  useEffect(() => {
+    const isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
+    if (!isMobile || !spotifyConfigured || !playerState.isPlaying) return;
+    
+    // Only poll if it's a Spotify track
+    const isSpotifyTrack = playerState.activeTrack && !playerState.activeTrack.id.startsWith("local-") && !playerState.activeTrack.id.startsWith("sandbox-") && !playerState.activeTrack.id.startsWith("demo-");
+    if (!isSpotifyTrack) return;
+
+    let hasStartedPlaying = false;
+
+    const interval = setInterval(async () => {
+      try {
+        const res = await fetch("/api/spotify/currently-playing");
+        if (!res.ok) return;
+        const data = await res.json();
+        
+        if (data && data.item) {
+           const currentMs = data.progress_ms || 0;
+           const durationMs = data.item.duration_ms || 1;
+           const isPlayingOnSpotify = data.is_playing;
+           
+           if (isPlayingOnSpotify && currentMs > 0) {
+             hasStartedPlaying = true;
+           }
+           
+           setPlayerState(prev => ({
+             ...prev,
+             currentTime: currentMs / 1000,
+             progress: currentMs / durationMs,
+             isPlaying: isPlayingOnSpotify
+           }));
+           
+           if (hasStartedPlaying && !isPlayingOnSpotify) {
+              if (durationMs - currentMs < 3000) {
+                 hasStartedPlaying = false;
+                 if (nextTrackRef.current) nextTrackRef.current();
+              }
+           }
+        } else if (data && data.is_playing === false) {
+           if (hasStartedPlaying) {
+             hasStartedPlaying = false;
+             if (nextTrackRef.current) nextTrackRef.current();
+           }
+        }
+      } catch (e) {
+        console.error("Mobile polling error", e);
+      }
+    }, 2000);
+
+    return () => clearInterval(interval);
+  }, [playerState.isPlaying, playerState.activeTrack?.id, spotifyConfigured]);
+
+  // Background BPM Analyzer
+  useEffect(() => {
+    let active = true;
+
+    const analyzeBpms = async () => {
+      // Find the FIRST track that needs analysis
+      const trackToAnalyze = currentPlaylistTracks.find(t => t.isDummyBpm && t.previewUrl);
+      if (!trackToAnalyze) return;
+
+      try {
+        const { detectBpm } = await import('./utils/BpmAnalyzer');
+        console.log(`Analyzing BPM for: ${trackToAnalyze.name}`);
+        const analyzedBpm = await detectBpm(trackToAnalyze.previewUrl!);
+        
+        if (!active) return;
+        
+        const finalBpm = analyzedBpm || trackToAnalyze.bpm;
+        
+        setCurrentPlaylistTracks(prev => prev.map(t => {
+          if (t.id === trackToAnalyze.id) {
+            return { ...t, bpm: finalBpm, isDummyBpm: false };
+          }
+          return t;
+        }));
+        
+        setPlayerState(prev => {
+          if (prev.activeTrack?.id === trackToAnalyze.id) {
+            return { ...prev, activeTrack: { ...prev.activeTrack, bpm: finalBpm, isDummyBpm: false } as any };
+          }
+          return prev;
+        });
+      } catch (err) {
+        console.error("Failed to analyze track:", trackToAnalyze.name, err);
+        if (!active) return;
+        setCurrentPlaylistTracks(prev => prev.map(t => t.id === trackToAnalyze.id ? { ...t, isDummyBpm: false } : t));
+      }
+    };
+
+    // Small delay so it doesn't run immediately on render
+    const timer = setTimeout(analyzeBpms, 500);
+
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [currentPlaylistTracks]);
 
   const handleSeek = (percent: number) => {
     if (!playerState.activeTrack) return;
@@ -904,17 +1022,28 @@ return (
             targetSpm={targetSpm}
             autoSync={autoSync}
             onToggleAutoSync={() => setAutoSync(!autoSync)}
+            onOpenSpotify={() => {
+              if (audioRef.current) {
+                audioRef.current.pause();
+                audioRef.current.src = '';
+                audioRef.current.load();
+              }
+            }}
           />
 
           {/* List Finder tracks container */}
           <TrackFinder
             currentTrack={playerState.activeTrack}
             targetSpm={targetSpm}
-            onSelectTrack={(track, pool) => {
+            onPlaylistLoaded={(tracks) => {
+              pendingPlaylistTracks.current = tracks;
+            }}
+            onSelectTrack={(track, pool, shouldPlay = true) => {
+              pendingPlaylistTracks.current = null;
               if (pool && pool.length > 0) {
                 setCurrentPlaylistTracks(pool);
               }
-              loadAndPlayTrack(track, true);
+              loadAndPlayTrack(track, shouldPlay);
             }}
             spotifyConfigured={spotifyConfigured}
             isPlaying={playerState.isPlaying}

@@ -1,5 +1,5 @@
 import React from "react";
-import { Play, Pause, SkipForward, SkipBack, Volume2, VolumeX, Zap, Activity, Info } from "lucide-react";
+import { Play, Pause, SkipForward, SkipBack, Volume2, VolumeX, Zap, Activity, Info, ExternalLink } from "lucide-react";
 import { PlayerState } from "../types";
 
 interface PlayerControlsProps {
@@ -12,6 +12,7 @@ interface PlayerControlsProps {
   targetSpm: number;
   autoSync: boolean;
   onToggleAutoSync: () => void;
+  onOpenSpotify?: () => void;
 }
 
 export default function PlayerControls({
@@ -23,7 +24,8 @@ export default function PlayerControls({
   onVolumeChange,
   targetSpm,
   autoSync,
-  onToggleAutoSync
+  onToggleAutoSync,
+  onOpenSpotify
 }: PlayerControlsProps) {
   const { activeTrack, isPlaying, progress, currentTime, duration, volume, playbackRate, isSyncing } = playerState;
 
@@ -197,6 +199,20 @@ export default function PlayerControls({
               </span>
             </div>
           </div>
+
+          {/* Spotify Open App Button (for full playback on mobile) */}
+          {activeTrack.id && !activeTrack.id.startsWith("local-") && !activeTrack.id.startsWith("sandbox-") && !activeTrack.id.startsWith("demo-") && (
+            <button 
+              onClick={() => {
+                if (onOpenSpotify) onOpenSpotify();
+                window.location.href = `spotify:track:${activeTrack.id}`;
+              }}
+              className="mt-4 w-full py-2.5 bg-[#1DB954]/10 text-[#1DB954] hover:bg-[#1DB954]/20 border border-[#1DB954]/30 rounded-xl text-xs font-semibold tracking-wide transition-all flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <ExternalLink size={14} />
+              スマートフォンでフル再生するにはSpotifyで開く
+            </button>
+          )}
         </div>
       ) : (
         <div className="h-44 flex flex-col items-center justify-center text-center space-y-2 p-4 text-slate-400">

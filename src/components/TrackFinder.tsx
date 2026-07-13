@@ -8,7 +8,8 @@ import { CURATED_TRACKS } from "../data/curatedTracks";
 interface TrackFinderProps {
   currentTrack: Track | null;
   targetSpm: number;
-  onSelectTrack: (track: Track, pool?: Track[]) => void;
+  onSelectTrack: (track: Track, pool?: Track[], shouldPlay?: boolean) => void;
+  onPlaylistLoaded?: (tracks: Track[]) => void;
   spotifyConfigured: boolean;
   isPlaying: boolean;
 }
@@ -33,13 +34,7 @@ interface SpotifyPlaylist {
   tracksCount: number;
 }
 
-export default function TrackFinder({
-  currentTrack,
-  targetSpm,
-  onSelectTrack,
-  spotifyConfigured,
-  isPlaying
-}: TrackFinderProps) {
+export default function TrackFinder({ currentTrack, targetSpm, onSelectTrack, onPlaylistLoaded, spotifyConfigured, isPlaying }: TrackFinderProps) {
   const [activeTab, setActiveTab] = useState<"curated" | "my-playlists" | "spotify-search">("my-playlists");
   const [searchQuery, setSearchQuery] = useState("");
     const [spotifyTracks, setSpotifyTracks] = useState<Track[]>([]);
@@ -119,6 +114,8 @@ export default function TrackFinder({
       setTimeout(() => {
         setPlaylistTracks(CURATED_TRACKS);
         setPlaylistTracksLoading(false);
+        
+        if (onPlaylistLoaded) onPlaylistLoaded(CURATED_TRACKS);
       }, 500);
       return;
     }
@@ -127,7 +124,10 @@ export default function TrackFinder({
       const res = await fetch(`/api/spotify/playlists/${playlist.id}/tracks?t=${Date.now()}`);
       if (!res.ok) throw new Error("Failed to fetch tracks");
       const data = await res.json();
-      setPlaylistTracks(data.tracks || []);
+      const loadedTracks = data.tracks || [];
+      setPlaylistTracks(loadedTracks);
+      
+      if (onPlaylistLoaded) onPlaylistLoaded(loadedTracks);
     } catch (err: any) {
       setPlaylistTracksError(err.message || "Error fetching playlist tracks.");
     } finally {

@@ -280,17 +280,33 @@ async function startServer() {
   });
 
   // API Route: Proxy playback commands for Web Playback SDK
+  app.get("/api/spotify/currently-playing", async (req, res) => {
+    const userToken = await getActiveUserToken(req, res);
+    if (!userToken) return res.status(401).json({ error: "Not authenticated" });
+    try {
+      const response = await fetch("https://api.spotify.com/v1/me/player/currently-playing", {
+        headers: { "Authorization": `Bearer ${userToken}` }
+      });
+      if (response.status === 204) return res.json({ is_playing: false });
+      if (!response.ok) return res.status(response.status).json({ error: await response.text() });
+      const data = await response.json();
+      return res.json(data);
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message });
+    }
+  });
+
   app.put("/api/spotify/play", async (req, res) => {
     const userToken = await getActiveUserToken(req, res);
     if (!userToken) return res.status(401).json({ error: "Not authenticated" });
     
     const { device_id, uris } = req.body;
     try {
-      const url = device_id 
+      let url = device_id 
         ? `https://api.spotify.com/v1/me/player/play?device_id=${device_id}`
         : `https://api.spotify.com/v1/me/player/play`;
         
-      const response = await fetch(url, {
+      let response = await fetch(url, {
         method: 'PUT',
         headers: { 
           "Authorization": `Bearer ${userToken}`,
@@ -298,10 +314,39 @@ async function startServer() {
         },
         body: JSON.stringify({ uris })
       });
+      
+      // If failed due to NO_ACTIVE_DEVICE (usually 404), try to find a device and retry
+      if (response.status === 404 && !device_id) {
+        const devicesRes = await fetch("https://api.spotify.com/v1/me/player/devices", {
+          headers: { "Authorization": `Bearer ${userToken}` }
+        });
+        if (devicesRes.ok) {
+          const devicesData = await devicesRes.json();
+          if (devicesData.devices && devicesData.devices.length > 0) {
+            // Prioritize Smartphone, then active, then just the first one
+            let targetDevice = devicesData.devices.find((d: any) => d.type === 'Smartphone') 
+                            || devicesData.devices.find((d: any) => d.is_active)
+                            || devicesData.devices[0];
+            
+            if (targetDevice) {
+              url = `https://api.spotify.com/v1/me/player/play?device_id=${targetDevice.id}`;
+              response = await fetch(url, {
+                method: 'PUT',
+                headers: { 
+                  "Authorization": `Bearer ${userToken}`,
+                  "Content-Type": "application/json"
+                },
+                body: JSON.stringify({ uris })
+              });
+            }
+          }
+        }
+      }
+      
       if (response.ok || response.status === 204) {
         return res.json({ success: true });
       }
-      return res.status(response.status).json({ error: await response.text() });
+       { const errText = await response.text(); console.error(SPOTIFY PLAY ERROR STATUS :, errText); return res.status(response.status).json({ error: errText }); } 
     } catch (err: any) {
       return res.status(500).json({ error: err.message });
     }
@@ -313,18 +358,42 @@ async function startServer() {
     
     const { device_id } = req.body;
     try {
-      const url = device_id 
+      let url = device_id 
         ? `https://api.spotify.com/v1/me/player/pause?device_id=${device_id}`
         : `https://api.spotify.com/v1/me/player/pause`;
         
-      const response = await fetch(url, {
+      let response = await fetch(url, {
         method: 'PUT',
         headers: { "Authorization": `Bearer ${userToken}` }
       });
+
+      // If failed due to NO_ACTIVE_DEVICE (usually 404), try to find a device and retry
+      if (response.status === 404 && !device_id) {
+        const devicesRes = await fetch("https://api.spotify.com/v1/me/player/devices", {
+          headers: { "Authorization": `Bearer ${userToken}` }
+        });
+        if (devicesRes.ok) {
+          const devicesData = await devicesRes.json();
+          if (devicesData.devices && devicesData.devices.length > 0) {
+            let targetDevice = devicesData.devices.find((d: any) => d.type === 'Smartphone') 
+                            || devicesData.devices.find((d: any) => d.is_active)
+                            || devicesData.devices[0];
+            
+            if (targetDevice) {
+              url = `https://api.spotify.com/v1/me/player/pause?device_id=${targetDevice.id}`;
+              response = await fetch(url, {
+                method: 'PUT',
+                headers: { "Authorization": `Bearer ${userToken}` }
+              });
+            }
+          }
+        }
+      }
+      
       if (response.ok || response.status === 204) {
         return res.json({ success: true });
       }
-      return res.status(response.status).json({ error: await response.text() });
+       { const errText = await response.text(); console.error(SPOTIFY PLAY ERROR STATUS :, errText); return res.status(response.status).json({ error: errText }); } 
     } catch (err: any) {
       return res.status(500).json({ error: err.message });
     }
@@ -392,15 +461,15 @@ async function startServer() {
         playlists: [
           {
             id: "demo-playlist-1",
-            name: "🎧 朝のウォーキングBPM 100",
-            description: "早歩きに適したビートのある曲をまとめたテストライブラリ",
+            name: "🎧 朝�EウォーキングBPM 100",
+            description: "早歩きに適したビ�Eト�Eある曲をまとめたチE�E��E�トライブラリ",
             image: "https://images.unsplash.com/photo-1502224562085-639556652f33?auto=format&fit=crop&q=80&w=250&h=250",
             tracksCount: 4
           },
           {
             id: "demo-playlist-2",
             name: "🔥 ハイカロリー・走・BPM 140+",
-            description: "ピッチ同期の検証が楽しい高BPMチューンプレイリスト",
+            description: "ピッチ同期�E検証が楽しい高BPMチューンプレイリスチE,
             image: "https://images.unsplash.com/photo-1475503572774-15a45e5d60b9?auto=format&fit=crop&q=80&w=250&h=250",
             tracksCount: 3
           }
@@ -426,7 +495,7 @@ async function startServer() {
       if (!playlistsRes.ok) {
         const errText = await playlistsRes.text();
         console.error(`Spotify playlists status: ${playlistsRes.status}, body: ${errText}`);
-        throw new Error(`Spotifyプレイリストの取得に失敗しました。ステータス: ${playlistsRes.status} (原因: ${errText})`);
+        throw new Error(`Spotifyプレイリスト�E取得に失敗しました。スチE�E�Eタス: ${playlistsRes.status} (原因: ${errText})`);
       }
 
       const data = await playlistsRes.json();
@@ -713,7 +782,7 @@ async function startServer() {
         }
         const errText = await listTracksRes.text();
         console.error(`Spotify playlist items status: ${listTracksRes.status}, body: ${errText}, playlistId: ${playlistId}`);
-        throw new Error(`繝励Ξ繧､繝ｪ繧ｹ繝域･ｽ譖ｲ縺ｮ蜿門ｾ励↓螟ｱ謨励＠縺ｾ縺励◆縲ゅせ繝・・繧ｿ繧ｹ: ${listTracksRes.status} (蜴溷屏: ${errText})`);
+        throw new Error(`繝励Ξ繧�E�E�E�繝ｪ繧�E�E�E�繝域�E�E�E��E�E�E�譖ｲ縺�E�E�E�蜿門�E�E�E�励↓螟�E�E�E�謨励�E�E�E�縺�E�E�E�縺励◁E�E��E�めE�E��E�繝�E・繧�E�E�E�繧�E�E�E�: ${listTracksRes.status} (蜴溷屁E ${errText})`);
       }
 
       const listTracksData = await listTracksRes.json();
@@ -765,6 +834,7 @@ async function startServer() {
           fallbackBpm = 80 + (Math.abs(hash) % 81); // deterministic 80-160
         }
         const bpm = featuresMap[track.id] ? Math.round(featuresMap[track.id]) : fallbackBpm;
+        const isDummyBpm = !featuresMap[track.id];
         const artistNames = track.artists && Array.isArray(track.artists)
           ? track.artists.map((a: any) => a.name).filter(Boolean).join(', ')
           : "Unknown Artist";
@@ -777,6 +847,7 @@ async function startServer() {
           albumArt: track.album?.images?.[0]?.url || 'https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?auto=format&fit=crop&q=80&w=250&h=250',
           previewUrl: track.preview_url || null,
           bpm: bpm,
+            isDummyBpm: isDummyBpm,
           spotifyUrl: track.external_urls?.spotify || '',
           durationMs: track.duration_ms || 180000
         };
@@ -884,6 +955,7 @@ async function startServer() {
           fallbackBpm = 80 + (Math.abs(hash) % 81); // deterministic 80-160
         }
         const bpm = featuresMap[track.id] ? Math.round(featuresMap[track.id]) : fallbackBpm;
+        const isDummyBpm = !featuresMap[track.id];
         return {
           id: track.id,
           name: track.name,
@@ -892,6 +964,7 @@ async function startServer() {
           albumArt: track.album.images?.[0]?.url || 'https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?auto=format&fit=crop&q=80&w=250&h=250',
           previewUrl: track.preview_url,
           bpm: bpm,
+            isDummyBpm: isDummyBpm,
           spotifyUrl: track.external_urls?.spotify || '',
           durationMs: track.duration_ms
         };
@@ -964,6 +1037,7 @@ async function startServer() {
           fallbackBpm = 80 + (Math.abs(hash) % 81);
         }
         const bpm = featuresMap[track.id] ? Math.round(featuresMap[track.id]) : fallbackBpm;
+        const isDummyBpm = !featuresMap[track.id];
         return {
           id: track.id,
           name: track.name,
@@ -972,6 +1046,7 @@ async function startServer() {
           albumArt: track.album.images?.[0]?.url || 'https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?auto=format&fit=crop&q=80&w=250&h=250',
           previewUrl: track.preview_url,
           bpm: bpm,
+            isDummyBpm: isDummyBpm,
           spotifyUrl: track.external_urls?.spotify || '',
           durationMs: track.duration_ms
         };

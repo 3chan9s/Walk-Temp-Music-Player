@@ -5,7 +5,7 @@ export interface Track {
   album: string;
   albumArt: string;
   previewUrl: string | null;
-  bpm: number;
+  bpm: number; isDummyBpm?: boolean;
   spotifyUrl?: string;
   durationMs?: number;
 }
