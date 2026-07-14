@@ -300,7 +300,7 @@ async function startServer() {
     const userToken = await getActiveUserToken(req, res);
     if (!userToken) return res.status(401).json({ error: "Not authenticated" });
     
-    const { device_id, uris } = req.body;
+    const { device_id, uris, position_ms } = req.body;
     try {
       let url = device_id 
         ? `https://api.spotify.com/v1/me/player/play?device_id=${device_id}`
@@ -312,7 +312,7 @@ async function startServer() {
           "Authorization": `Bearer ${userToken}`,
           "Content-Type": "application/json"
         },
-        body: JSON.stringify({ uris })
+        body: Object.keys({uris, position_ms}).some(k => ({uris, position_ms} as any)[k] !== undefined) ? JSON.stringify({ uris, position_ms }) : undefined
       });
       
       // If failed due to NO_ACTIVE_DEVICE (usually 404), try to find a device and retry
@@ -336,7 +336,7 @@ async function startServer() {
                   "Authorization": `Bearer ${userToken}`,
                   "Content-Type": "application/json"
                 },
-                body: JSON.stringify({ uris })
+                body: Object.keys({uris, position_ms}).some(k => ({uris, position_ms} as any)[k] !== undefined) ? JSON.stringify({ uris, position_ms }) : undefined
               });
             }
           }
@@ -346,7 +346,7 @@ async function startServer() {
       if (response.ok || response.status === 204) {
         return res.json({ success: true });
       }
-       { const errText = await response.text(); console.error(SPOTIFY PLAY ERROR STATUS :, errText); return res.status(response.status).json({ error: errText }); } 
+       { const errText = await response.text(); console.error("SPOTIFY PLAY ERROR STATUS :", errText); return res.status(response.status).json({ error: errText }); } 
     } catch (err: any) {
       return res.status(500).json({ error: err.message });
     }
@@ -393,7 +393,7 @@ async function startServer() {
       if (response.ok || response.status === 204) {
         return res.json({ success: true });
       }
-       { const errText = await response.text(); console.error(SPOTIFY PLAY ERROR STATUS :, errText); return res.status(response.status).json({ error: errText }); } 
+       { const errText = await response.text(); console.error("SPOTIFY PLAY ERROR STATUS :", errText); return res.status(response.status).json({ error: errText }); } 
     } catch (err: any) {
       return res.status(500).json({ error: err.message });
     }
@@ -461,15 +461,15 @@ async function startServer() {
         playlists: [
           {
             id: "demo-playlist-1",
-            name: "🎧 朝�EウォーキングBPM 100",
-            description: "早歩きに適したビ�Eト�Eある曲をまとめたチE�E��E�トライブラリ",
+            name: "🎧 朝EウォーキングBPM 100",
+            description: "早歩きに適したビEチEある曲をまとめたチEEEトライブラリ",
             image: "https://images.unsplash.com/photo-1502224562085-639556652f33?auto=format&fit=crop&q=80&w=250&h=250",
             tracksCount: 4
           },
           {
             id: "demo-playlist-2",
             name: "🔥 ハイカロリー・走・BPM 140+",
-            description: "ピッチ同期�E検証が楽しい高BPMチューンプレイリスチE,
+            description: "ピッチ同期�E検証が楽しい高BPMチューンプレイリスチE,
             image: "https://images.unsplash.com/photo-1475503572774-15a45e5d60b9?auto=format&fit=crop&q=80&w=250&h=250",
             tracksCount: 3
           }
@@ -495,7 +495,7 @@ async function startServer() {
       if (!playlistsRes.ok) {
         const errText = await playlistsRes.text();
         console.error(`Spotify playlists status: ${playlistsRes.status}, body: ${errText}`);
-        throw new Error(`Spotifyプレイリスト�E取得に失敗しました。スチE�E�Eタス: ${playlistsRes.status} (原因: ${errText})`);
+        throw new Error(`Spotifyプレイリスト�E取得に失敗しました。スチE�E�E�E�Eタス: ${playlistsRes.status} (原因: ${errText})`);
       }
 
       const data = await playlistsRes.json();
@@ -782,7 +782,7 @@ async function startServer() {
         }
         const errText = await listTracksRes.text();
         console.error(`Spotify playlist items status: ${listTracksRes.status}, body: ${errText}, playlistId: ${playlistId}`);
-        throw new Error(`繝励Ξ繧�E�E�E�繝ｪ繧�E�E�E�繝域�E�E�E��E�E�E�譖ｲ縺�E�E�E�蜿門�E�E�E�励↓螟�E�E�E�謨励�E�E�E�縺�E�E�E�縺励◁E�E��E�めE�E��E�繝�E・繧�E�E�E�繧�E�E�E�: ${listTracksRes.status} (蜴溷屁E ${errText})`);
+        throw new Error(`繝励Ξ繧�E�E�E�E�E�E�E�繝ｪ繧�E�E�E�E�E�E�E�繝域�E�E�E�E�E�E�E��E�E�E�E�E�E�E�譖ｲ縺�E�E�E�E�E�E�E�蜿門�E�E�E�E�E�E�E�励↓螟�E�E�E�E�E�E�E�謨励�E�E�E�E�E�E�E�縺�E�E�E�E�E�E�E�縺励◁E�E�E�E��E�E�E�めE�E�E�E��E�E�E�繝�E・繧�E�E�E�E�E�E�E�繧�E�E�E�E�E�E�E�: ${listTracksRes.status} (蜴溷屁E ${errText})`);
       }
 
       const listTracksData = await listTracksRes.json();

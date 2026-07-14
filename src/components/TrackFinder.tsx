@@ -12,6 +12,7 @@ interface TrackFinderProps {
   onPlaylistLoaded?: (tracks: Track[]) => void;
   spotifyConfigured: boolean;
   isPlaying: boolean;
+  currentPlaylistTracks?: Track[];
 }
 
 interface SpotifyProfile {
@@ -34,7 +35,7 @@ interface SpotifyPlaylist {
   tracksCount: number;
 }
 
-export default function TrackFinder({ currentTrack, targetSpm, onSelectTrack, onPlaylistLoaded, spotifyConfigured, isPlaying }: TrackFinderProps) {
+export default function TrackFinder({ currentTrack, targetSpm, onSelectTrack, onPlaylistLoaded, spotifyConfigured, isPlaying, currentPlaylistTracks }: TrackFinderProps) {
   const [activeTab, setActiveTab] = useState<"curated" | "my-playlists" | "spotify-search">("my-playlists");
   const [searchQuery, setSearchQuery] = useState("");
     const [spotifyTracks, setSpotifyTracks] = useState<Track[]>([]);
@@ -53,6 +54,7 @@ export default function TrackFinder({ currentTrack, targetSpm, onSelectTrack, on
   const [playlistTracks, setPlaylistTracks] = useState<Track[]>([]);
   const [playlistTracksLoading, setPlaylistTracksLoading] = useState(false);
   const [playlistTracksError, setPlaylistTracksError] = useState<string | null>(null);
+  const [analyzerStatus, setAnalyzerStatus] = useState<string>("");
 
   useEffect(() => {
     fetchSpotifyProfile();
@@ -256,7 +258,8 @@ export default function TrackFinder({ currentTrack, targetSpm, onSelectTrack, on
   
   
 
-  const renderTrackItem = (track: Track, pool: Track[]) => {
+  const renderTrackItem = (trackOriginal: Track, pool: Track[]) => {
+      const track = currentPlaylistTracks?.find(t => t.id === trackOriginal.id) || trackOriginal;
     const isSelected = currentTrack?.id === track.id;
     return (
       <div

@@ -363,8 +363,9 @@ export default function App() {
           return;
         } else {
           const bodyPayload: any = spotifyDeviceId ? { device_id: spotifyDeviceId } : {};
-          if (playerState.currentTime === 0) {
-            bodyPayload.uris = [`spotify:track:${playerState.activeTrack.id}`];
+          bodyPayload.uris = [`spotify:track:${playerState.activeTrack.id}`];
+          if (playerState.currentTime > 0) {
+            bodyPayload.position_ms = Math.floor(playerState.currentTime * 1000);
           }
           const res = await fetch("/api/spotify/play", {
             method: "PUT",
@@ -450,6 +451,7 @@ export default function App() {
     if (!isSpotifyTrack) return;
 
     let hasStartedPlaying = false;
+    let lastProgressMs = 0;
 
     const interval = setInterval(async () => {
       try {
@@ -466,23 +468,34 @@ export default function App() {
              hasStartedPlaying = true;
            }
            
+           if (hasStartedPlaying && !isPlayingOnSpotify) {
+              if (durationMs - currentMs < 4000 || (lastProgressMs > 0 && durationMs - lastProgressMs < 4000)) {
+                 hasStartedPlaying = false;
+                 if (nextTrackRef.current) nextTrackRef.current();
+              } else {
+                 hasStartedPlaying = false;
+                 setPlayerState(prev => ({ ...prev, isPlaying: false }));
+              }
+           }
+
+           lastProgressMs = currentMs;
+           
            setPlayerState(prev => ({
              ...prev,
              currentTime: currentMs / 1000,
              progress: currentMs / durationMs,
-             isPlaying: isPlayingOnSpotify
+             isPlaying: prev.isPlaying 
            }));
-           
-           if (hasStartedPlaying && !isPlayingOnSpotify) {
-              if (durationMs - currentMs < 3000) {
-                 hasStartedPlaying = false;
-                 if (nextTrackRef.current) nextTrackRef.current();
-              }
-           }
         } else if (data && data.is_playing === false) {
            if (hasStartedPlaying) {
              hasStartedPlaying = false;
-             if (nextTrackRef.current) nextTrackRef.current();
+             setPlayerState(prev => {
+                if (lastProgressMs > 0 && prev.duration > 0 && prev.duration * 1000 - lastProgressMs < 4000) {
+                   if (nextTrackRef.current) nextTrackRef.current();
+                   return prev;
+                }
+                return { ...prev, isPlaying: false };
+             });
            }
         }
       } catch (e) {
