@@ -1,5 +1,5 @@
 import React from "react";
-import { Play, Pause, SkipForward, SkipBack, Volume2, VolumeX, Zap, Activity, Info, ExternalLink } from "lucide-react";
+import { Loader2, Play, Pause, SkipForward, SkipBack, Volume2, VolumeX, Zap, Activity, Info, ExternalLink } from "lucide-react";
 import { PlayerState } from "../types";
 
 interface PlayerControlsProps {
@@ -72,9 +72,16 @@ export default function PlayerControls({
             <div className="text-right shrink-0">
               <div className="bg-slate-950 border border-slate-800 px-3 py-1.5 rounded-xl">
                 <div className="text-[10px] text-slate-500 font-mono">SONG BPM</div>
-                <div className="text-base font-black text-emerald-400 font-mono tracking-tighter">
-                  {activeTrack.bpm}
-                </div>
+                {activeTrack.isDummyBpm ? (
+                    <div className="flex items-center gap-1 text-slate-400 mt-1">
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                      <span className="text-[10px]">Analyzing</span>
+                    </div>
+                  ) : (
+                    <div className="text-base font-black text-emerald-400 font-mono tracking-tighter">
+                      {activeTrack.bpm}
+                    </div>
+                  )}
               </div>
             </div>
           </div>
@@ -128,7 +135,11 @@ export default function PlayerControls({
                 </div>
                 <div className="p-2 rounded-lg bg-slate-900 border border-slate-850">
                   <div className="text-[9px] text-slate-500 font-mono">原曲BPM</div>
-                  <div className="text-sm font-black text-slate-100 font-mono">{activeTrack.bpm}</div>
+                  {activeTrack.isDummyBpm ? (
+                      <div className="text-xs text-slate-400 flex items-center gap-1 mt-0.5"><Loader2 className="w-3 h-3 animate-spin" /></div>
+                    ) : (
+                      <div className="text-sm font-black text-slate-100 font-mono">{activeTrack.bpm}</div>
+                    )}
                 </div>
               </div>
             ) : (
