@@ -652,30 +652,21 @@ export default function App() {
   useEffect(() => {
     if (!playerState.activeTrack) return;
     
-    // Calculate required playback rate to match target SPM
-    const trackBpm = playerState.activeTrack.bpm || 110;
-    let rate = 1.0;
-    if (autoSync) {
-      rate = targetSpm / trackBpm;
-      // Bound the rate between 0.5x and 2.0x to avoid ridiculous speeds
-      rate = Math.max(0.5, Math.min(2.0, rate));
-    }
-
     setPlayerState((prev) => ({
       ...prev,
-      playbackRate: rate,
+      playbackRate: 1.0,
       isSyncing: autoSync,
     }));
 
     if (playerState.activeTrack.previewUrl && audioRef.current) {
-      audioRef.current.playbackRate = rate;
+      audioRef.current.playbackRate = 1.0;
     }
 
     // Update real-time synth tempo if running
     if (!playerState.activeTrack.previewUrl && synthRef.current && playerState.isPlaying) {
       synthRef.current.setSpm(targetSpm);
     }
-  }, [targetSpm, playerState.activeTrack?.id, playerState.activeTrack?.bpm, autoSync]);
+  }, [targetSpm, playerState.activeTrack?.id, autoSync]);
 
 
 

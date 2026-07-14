@@ -145,7 +145,7 @@ export default function PlayerControls({
             ) : (
               <div className="text-xs text-slate-400 flex items-start gap-1 p-1">
                 <Info className="w-3.5 h-3.5 text-slate-500 shrink-0 mt-0.5" />
-                <span>BPM同期（SYNC ON）を有効にすると、あなたの歩くステップ（SPM）に合わせて、ピッチを損なうことなく曲の速度がリアルタイムに伸縮します。</span>
+                <span>BPM同期（SYNC ON）を有効にすると、あなたの歩くスピード（SPM）に合わせて、最もBPMが近い曲を自動的に選曲して再生します。曲のテンポ自体は変化しません。</span>
               </div>
             )}
           </div>
