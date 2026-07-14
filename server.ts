@@ -853,25 +853,7 @@ async function startServer() {
         };
       });
 
-      // Concurrently fetch iTunes previews for tracks missing Spotify preview_url
-      await Promise.all(formattedTracks.map(async (t: any) => {
-        if (!t.previewUrl) {
-          try {
-            const query = encodeURIComponent(`${t.name} ${t.artist}`);
-            const url = `https://itunes.apple.com/search?term=${query}&entity=song&limit=1`;
-            const res = await fetch(url, { signal: AbortSignal.timeout(3000) });
-            if (res.ok) {
-              const data = await res.json();
-              if (data.results && data.results.length > 0 && data.results[0].previewUrl) {
-                t.previewUrl = data.results[0].previewUrl;
-              }
-            }
-          } catch (e) {
-            // Ignore timeout or fetch errors, just fallback to synth metronome
-          }
-        }
-      }));
-
+      // iTunes fallback disabled for performance
       res.json({ isDemo: false, tracks: formattedTracks });
     } catch (err: any) {
       console.error("API error during playlist tracks fetch:", err);
