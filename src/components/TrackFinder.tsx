@@ -338,8 +338,17 @@ export default function TrackFinder({ currentTrack, targetSpm, onSelectTrack, on
           <div className="font-bold text-sm truncate">{track.name}</div>
           <div className="text-xs text-slate-400 truncate">{track.artist}</div>
         </div>
-        <div className="text-emerald-400 font-bold text-sm bg-emerald-950 px-2 py-1 rounded">
-          {Math.round(track.bpm)} BPM
+        <div className="flex items-center">
+          {track.isDummyBpm ? (
+            <div className="text-slate-400 font-bold text-[10px] bg-slate-800 px-2 py-1 rounded flex items-center gap-1">
+              <Loader2 className="w-3 h-3 animate-spin" />
+              <span className="hidden sm:inline">Analyzing</span>
+            </div>
+          ) : (
+            <div className="text-emerald-400 font-bold text-sm bg-emerald-950 px-2 py-1 rounded">
+              {Math.round(track.bpm)} BPM
+            </div>
+          )}
         </div>
       </div>
     );
