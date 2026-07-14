@@ -3,6 +3,7 @@ import {
   Search, Play, AlertCircle, ListMusic, Music, LogOut, Loader2, UserCheck
 } from "lucide-react";
 import { Track } from "../types";
+import { getCachedBpm, setCachedBpm } from "../utils/bpmCache";
 import { CURATED_TRACKS } from "../data/curatedTracks";
 
 interface TrackFinderProps {
@@ -102,6 +103,7 @@ export default function TrackFinder({ currentTrack, targetSpm, onSelectTrack, on
         if (!active) return;
         
         const finalBpm = analyzedBpm || trackToAnalyze.bpm;
+        setCachedBpm(trackToAnalyze!.id, finalBpm);
         
         if (targetList === 'search') {
           setSpotifyTracks(prev => prev.map(t => 

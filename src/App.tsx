@@ -10,6 +10,7 @@ import SpotifySetupGuide from "./components/SpotifySetupGuide";
 import PlayerControls from "./components/PlayerControls";
 import TrackFinder from "./components/TrackFinder";
 import { Track, PlayerState, GaitType, PacePreset } from "./types";
+import { setCachedBpm } from "./utils/bpmCache";
 import { CURATED_TRACKS } from "./data/curatedTracks";
 import RhythmicSynth from "./lib/rhythmicSynth";
 
@@ -523,6 +524,7 @@ export default function App() {
         if (!active) return;
         
         const finalBpm = analyzedBpm || trackToAnalyze.bpm;
+          setCachedBpm(trackToAnalyze.id, finalBpm);
         
         setCurrentPlaylistTracks(prev => prev.map(t => {
           if (t.id === trackToAnalyze.id) {
