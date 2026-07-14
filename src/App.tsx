@@ -651,30 +651,31 @@ export default function App() {
   // Live BPM Sync effect loop (Auto DJ Mode triggers on track end)
   useEffect(() => {
     if (!playerState.activeTrack) return;
-
+    
+    // Calculate required playback rate to match target SPM
+    const trackBpm = playerState.activeTrack.bpm || 110;
+    let rate = 1.0;
     if (autoSync) {
-      setPlayerState((prev) => ({
-        ...prev,
-        playbackRate: 1.0,
-        isSyncing: true,
-      }));
-    } else {
-      setPlayerState((prev) => ({
-        ...prev,
-        playbackRate: 1.0,
-        isSyncing: false,
-      }));
+      rate = targetSpm / trackBpm;
+      // Bound the rate between 0.5x and 2.0x to avoid ridiculous speeds
+      rate = Math.max(0.5, Math.min(2.0, rate));
     }
 
+    setPlayerState((prev) => ({
+      ...prev,
+      playbackRate: rate,
+      isSyncing: autoSync,
+    }));
+
     if (playerState.activeTrack.previewUrl && audioRef.current) {
-      audioRef.current.playbackRate = 1.0;
+      audioRef.current.playbackRate = rate;
     }
 
     // Update real-time synth tempo if running
     if (!playerState.activeTrack.previewUrl && synthRef.current && playerState.isPlaying) {
       synthRef.current.setSpm(targetSpm);
     }
-  }, [targetSpm, playerState.activeTrack?.id, autoSync]);
+  }, [targetSpm, playerState.activeTrack?.id, playerState.activeTrack?.bpm, autoSync]);
 
 
 
