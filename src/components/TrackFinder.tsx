@@ -275,7 +275,14 @@ export default function TrackFinder({ currentTrack, targetSpm, onSelectTrack, on
       if (true) {
         setSpotifyArtists(data.artists || []);
       } else {
-        setSpotifyTracks(data.tracks || []);
+        const processCache = (tracks: Track[]) => tracks.map((t: Track) => {
+  const cachedBpm = getCachedBpm(t.id);
+  if (cachedBpm) return { ...t, bpm: cachedBpm, isDummyBpm: false };
+  // If no preview URL, we can't analyze it, so just accept the fallback BPM
+  if (!t.previewUrl) return { ...t, isDummyBpm: false };
+  return t;
+});
+        setSpotifyTracks(processCache(data.tracks || []));
       }
     } catch (err: any) {
       setSearchError(err.message || "Error searching.");
