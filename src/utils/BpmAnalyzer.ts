@@ -1,6 +1,7 @@
 /**
  * BpmAnalyzer.ts
- * Uses Web Audio API to detect BPM from an audio file URL.
+ * Uses Web Audio API to detect BPM from an audio file URL using normalized auto-correlation.
+ * This provides highly accurate BPM detection for rhythmic music.
  */
 
 export async function detectBpm(audioUrl: string): Promise<number | null> {
@@ -11,7 +12,6 @@ export async function detectBpm(audioUrl: string): Promise<number | null> {
     const arrayBuffer = await response.arrayBuffer();
 
     // 2. Decode the audio data
-    // Use window.AudioContext or window.webkitAudioContext
     const AudioContextClass = window.AudioContext || (window as any).webkitAudioContext;
     if (!AudioContextClass) {
        console.warn("Web Audio API not supported");
@@ -41,47 +41,50 @@ export async function detectBpm(audioUrl: string): Promise<number | null> {
     const renderedBuffer = await offlineCtx.startRendering();
     const data = renderedBuffer.getChannelData(0);
 
-    // 4. Peak detection
-    const peaks: number[] = [];
-    let max = 0;
-    for (let i = 0; i < data.length; i++) {
-      if (Math.abs(data[i]) > max) max = Math.abs(data[i]);
-    }
-    
-    const threshold = max * 0.8; // Set threshold to 80% of max amplitude
+    // 4. Compute the energy envelope and downsample to ~100Hz
+    const targetSampleRate = 100;
+    const blockSize = Math.floor(offlineCtx.sampleRate / targetSampleRate);
+    const envelope: number[] = [];
 
-    for (let i = 0; i < data.length; i++) {
-      if (data[i] > threshold) {
-        peaks.push(i);
-        // Skip ahead to avoid detecting the same peak multiple times
-        // 1/4 second skip corresponds to a max theoretical BPM of 240
-        i += offlineCtx.sampleRate / 4; 
+    for (let i = 0; i < data.length; i += blockSize) {
+      let sum = 0;
+      let count = 0;
+      for (let j = 0; j < blockSize && i + j < data.length; j++) {
+        sum += Math.abs(data[i + j]);
+        count++;
       }
+      envelope.push(sum / count);
     }
 
-    // 5. Calculate intervals between peaks
-    const intervals: Record<string, number> = {};
-    for (let i = 1; i < peaks.length; i++) {
-      const diff = peaks[i] - peaks[i - 1];
-      const tempo = Math.round(60 / (diff / offlineCtx.sampleRate));
+    // 5. Compute Normalized Auto-correlation
+    // We are looking for BPMs between 70 and 200.
+    const minBpm = 70;
+    const maxBpm = 200;
+    const minLag = Math.floor((60 / maxBpm) * targetSampleRate);
+    const maxLag = Math.ceil((60 / minBpm) * targetSampleRate);
+
+    let maxCorr = 0;
+    let bestLag = 0;
+
+    for (let lag = minLag; lag <= maxLag; lag++) {
+      let corr = 0;
+      for (let i = 0; i < envelope.length - lag; i++) {
+        corr += envelope[i] * envelope[i + lag];
+      }
       
-      // Filter out unrealistic tempos (walking music is usually between 80 and 180)
-      if (tempo >= 70 && tempo <= 200) {
-        intervals[tempo] = (intervals[tempo] || 0) + 1;
-      } else if (tempo >= 35 && tempo <= 100) {
-        // If it detected half-time, double it
-        const doubled = tempo * 2;
-        intervals[doubled] = (intervals[doubled] || 0) + 1;
+      // Normalize by the number of overlapping elements
+      corr = corr / (envelope.length - lag);
+      
+      // Apply a slight weight favoring ideal walking tempos (100-140 BPM)
+      // This helps resolve double-time/half-time ambiguity (e.g. 70 vs 140 BPM)
+      const currentBpm = 60 / (lag / targetSampleRate);
+      if (currentBpm >= 100 && currentBpm <= 140) {
+         corr *= 1.05; 
       }
-    }
-
-    // 6. Find the most common tempo (mode)
-    let bestTempo = 120;
-    let maxCount = 0;
-    for (const [tempoStr, count] of Object.entries(intervals)) {
-      if (count > maxCount) {
-        maxCount = count;
-        bestTempo = parseInt(tempoStr);
+      
+      if (corr > maxCorr) {
+        maxCorr = corr;
+        bestLag = lag;
       }
     }
 
@@ -90,10 +93,12 @@ export async function detectBpm(audioUrl: string): Promise<number | null> {
       ctx.close().catch(() => {});
     }
 
-    // Require at least a few consistent peaks to be confident
-    if (maxCount < 3) return null;
+    if (bestLag === 0) return null;
 
-    return bestTempo;
+    // 6. Convert best lag back to BPM
+    const bpm = Math.round(60 / (bestLag / targetSampleRate));
+
+    return bpm;
   } catch (err) {
     console.error("BPM detection failed:", err);
     return null;

@@ -469,7 +469,7 @@ async function startServer() {
           {
             id: "demo-playlist-2",
             name: "ğŸ”¥ ãƒã‚¤ã‚«ãƒ­ãƒªãƒ¼ãƒ»èµ°ãƒ»BPM 140+",
-            description: "ãƒ”ãƒƒãƒåŒæœŸãEæ¤œè¨¼ãŒæ¥½ã—ã„é«˜BPMãƒãƒ¥ãƒ¼ãƒ³ãƒ—ãƒ¬ã‚¤ãƒªã‚¹ãƒE,
+            description: "ãƒ”ãƒƒãƒåŒæœŸã®æ¤œè¨¼ãŒæ¥½ã—ã„é«˜BPMãƒãƒ¥ãƒ¼ãƒ³ãƒ—ãƒ¬ã‚¤ãƒªã‚¹ãƒˆ",
             image: "https://images.unsplash.com/photo-1475503572774-15a45e5d60b9?auto=format&fit=crop&q=80&w=250&h=250",
             tracksCount: 3
           }
@@ -495,7 +495,7 @@ async function startServer() {
       if (!playlistsRes.ok) {
         const errText = await playlistsRes.text();
         console.error(`Spotify playlists status: ${playlistsRes.status}, body: ${errText}`);
-        throw new Error(`Spotifyãƒ—ãƒ¬ã‚¤ãƒªã‚¹ãƒˆï¿½Eå–å¾—ã«å¤±æ•—ã—ã¾ã—ãŸã€‚ã‚¹ãƒEE½EE½Eã‚¿ã‚¹: ${playlistsRes.status} (åŸå› : ${errText})`);
+        throw new Error(`Spotifyãƒ—ãƒ¬ã‚¤ãƒªã‚¹ãƒˆï¿½Eå–å¾—ã«å¤±æ•—ã—ã¾ã—ãŸã€‚ã‚¹ãƒEï¿½Eï¿½Eï¿½Eï¿½Eã‚¿ã‚¹: ${playlistsRes.status} (åŸå› : ${errText})`);
       }
 
       const data = await playlistsRes.json();
@@ -782,7 +782,7 @@ async function startServer() {
         }
         const errText = await listTracksRes.text();
         console.error(`Spotify playlist items status: ${listTracksRes.status}, body: ${errText}, playlistId: ${playlistId}`);
-        throw new Error(`ç¹åŠ±Îç¹§E½EE½EE½EE½ç¹ï½ªç¹§E½EE½EE½EE½ç¹åŸŸE½EE½EE½EE½E½EE½EE½EE½è­–ï½²ç¸ºE½EE½EE½EE½èœ¿é–€E½EE½EE½EE½åŠ±â†“èŸE½EE½EE½EE½è¬¨åŠ±E½EE½EE½EE½ç¸ºE½EE½EE½EE½ç¸ºåŠ±â—EE½EE½E½EE½ã‚EE½EE½E½EE½ç¹ï¿½Eãƒ»ç¹§E½EE½EE½EE½ç¹§E½EE½EE½EE½: ${listTracksRes.status} (èœ´æº·å±E ${errText})`);
+        throw new Error(`ç¹åŠ±Îç¹§ï¿½Eï¿½Eï¿½Eï¿½Eï¿½Eï¿½Eï¿½Eï¿½ç¹ï½ªç¹§ï¿½Eï¿½Eï¿½Eï¿½Eï¿½Eï¿½Eï¿½Eï¿½ç¹åŸŸï¿½Eï¿½Eï¿½Eï¿½Eï¿½Eï¿½Eï¿½Eï¿½ï¿½Eï¿½Eï¿½Eï¿½Eï¿½Eï¿½Eï¿½Eï¿½è­–ï½²ç¸ºï¿½Eï¿½Eï¿½Eï¿½Eï¿½Eï¿½Eï¿½Eï¿½èœ¿é–€ï¿½Eï¿½Eï¿½Eï¿½Eï¿½Eï¿½Eï¿½Eï¿½åŠ±â†“èŸï¿½Eï¿½Eï¿½Eï¿½Eï¿½Eï¿½Eï¿½Eï¿½è¬¨åŠ±ï¿½Eï¿½Eï¿½Eï¿½Eï¿½Eï¿½Eï¿½Eï¿½ç¸ºï¿½Eï¿½Eï¿½Eï¿½Eï¿½Eï¿½Eï¿½Eï¿½ç¸ºåŠ±â—Eï¿½Eï¿½Eï¿½Eï¿½ï¿½Eï¿½Eï¿½Eï¿½ã‚Eï¿½Eï¿½Eï¿½Eï¿½ï¿½Eï¿½Eï¿½Eï¿½ç¹ï¿½Eãƒ»ç¹§ï¿½Eï¿½Eï¿½Eï¿½Eï¿½Eï¿½Eï¿½Eï¿½ç¹§ï¿½Eï¿½Eï¿½Eï¿½Eï¿½Eï¿½Eï¿½Eï¿½: ${listTracksRes.status} (èœ´æº·å±E ${errText})`);
       }
 
       const listTracksData = await listTracksRes.json();
