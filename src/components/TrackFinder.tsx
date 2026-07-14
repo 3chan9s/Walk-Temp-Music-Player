@@ -75,6 +75,72 @@ export default function TrackFinder({ currentTrack, targetSpm, onSelectTrack, on
     }
   };
 
+  
+  // Background BPM Analyzer for Search Results
+  useEffect(() => {
+    let active = true;
+
+    const analyzeBpms = async () => {
+      // Find track in spotifyTracks
+      let targetList = 'search';
+      let trackToAnalyze = spotifyTracks.find(t => t.isDummyBpm && t.previewUrl);
+      
+      // Or find track in playlistTracks
+      if (!trackToAnalyze) {
+        targetList = 'playlist';
+        trackToAnalyze = playlistTracks.find(t => t.isDummyBpm && t.previewUrl);
+      }
+
+      if (!trackToAnalyze) return;
+
+      try {
+        const { detectBpm } = await import('../utils/BpmAnalyzer');
+        if (active) setAnalyzerStatus(`Analyzing BPM for: ${trackToAnalyze.name}...`);
+        
+        const analyzedBpm = await detectBpm(trackToAnalyze.previewUrl!);
+        
+        if (!active) return;
+        
+        const finalBpm = analyzedBpm || trackToAnalyze.bpm;
+        
+        if (targetList === 'search') {
+          setSpotifyTracks(prev => prev.map(t => 
+            t.id === trackToAnalyze!.id ? { ...t, bpm: finalBpm, isDummyBpm: false } : t
+          ));
+        } else {
+          setPlaylistTracks(prev => prev.map(t => 
+            t.id === trackToAnalyze!.id ? { ...t, bpm: finalBpm, isDummyBpm: false } : t
+          ));
+        }
+        
+        if (active) setAnalyzerStatus("");
+
+      } catch (err) {
+        console.error("Failed to analyze track:", trackToAnalyze.name, err);
+        if (!active) return;
+        
+        if (targetList === 'search') {
+          setSpotifyTracks(prev => prev.map(t => 
+            t.id === trackToAnalyze!.id ? { ...t, isDummyBpm: false } : t
+          ));
+        } else {
+          setPlaylistTracks(prev => prev.map(t => 
+            t.id === trackToAnalyze!.id ? { ...t, isDummyBpm: false } : t
+          ));
+        }
+        if (active) setAnalyzerStatus("");
+      }
+    };
+
+    const timer = setTimeout(analyzeBpms, 500);
+
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [spotifyTracks, playlistTracks]);
+
+
   const fetchUserPlaylists = async () => {
     setPlaylistsLoading(true);
     setPlaylistsError(null);
