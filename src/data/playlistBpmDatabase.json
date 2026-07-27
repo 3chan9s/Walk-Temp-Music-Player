@@ -1,0 +1,99 @@
+{
+  "version": "1.0",
+  "updatedAt": "2026-07-27T15:30:00.000Z",
+  "playlists": {
+    "sandbox-playlist-1": {
+      "id": "sandbox-playlist-1",
+      "name": "Japan Top 50 (Sandbox)",
+      "updatedAt": "2026-07-27T15:30:00.000Z",
+      "tracks": {
+        "local-1": {
+          "id": "local-1",
+          "name": "Steady Sunset Warmup",
+          "artist": "Pulse Horizon",
+          "bpm": 95
+        },
+        "local-2": {
+          "id": "local-2",
+          "name": "Urban Stroll & Cruise",
+          "artist": "Metro Loom",
+          "bpm": 110
+        },
+        "local-3": {
+          "id": "local-3",
+          "name": "Aesthetic Brisk Walk",
+          "artist": "Silicon Athlete",
+          "bpm": 120
+        },
+        "local-4": {
+          "id": "local-4",
+          "name": "Power Step Generator",
+          "artist": "Adrenaline Loopers",
+          "bpm": 130
+        },
+        "local-5": {
+          "id": "local-5",
+          "name": "Suburban Jog Pace",
+          "artist": "Vapor Sprint",
+          "bpm": 140
+        },
+        "local-6": {
+          "id": "local-6",
+          "name": "Hyper-Speed Cardio Ride",
+          "artist": "Synthesizer Elite",
+          "bpm": 150
+        },
+        "local-7": {
+          "id": "local-7",
+          "name": "Deep Space Redline Sprint",
+          "artist": "Overdrive Protocol",
+          "bpm": 165
+        }
+      }
+    }
+  },
+  "tracks": {
+    "local-1": {
+      "id": "local-1",
+      "name": "Steady Sunset Warmup",
+      "artist": "Pulse Horizon",
+      "bpm": 95
+    },
+    "local-2": {
+      "id": "local-2",
+      "name": "Urban Stroll & Cruise",
+      "artist": "Metro Loom",
+      "bpm": 110
+    },
+    "local-3": {
+      "id": "local-3",
+      "name": "Aesthetic Brisk Walk",
+      "artist": "Silicon Athlete",
+      "bpm": 120
+    },
+    "local-4": {
+      "id": "local-4",
+      "name": "Power Step Generator",
+      "artist": "Adrenaline Loopers",
+      "bpm": 130
+    },
+    "local-5": {
+      "id": "local-5",
+      "name": "Suburban Jog Pace",
+      "artist": "Vapor Sprint",
+      "bpm": 140
+    },
+    "local-6": {
+      "id": "local-6",
+      "name": "Hyper-Speed Cardio Ride",
+      "artist": "Synthesizer Elite",
+      "bpm": 150
+    },
+    "local-7": {
+      "id": "local-7",
+      "name": "Deep Space Redline Sprint",
+      "artist": "Overdrive Protocol",
+      "bpm": 165
+    }
+  }
+}
