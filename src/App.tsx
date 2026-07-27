@@ -194,6 +194,27 @@ export default function App() {
     };
   }, []);
 
+  const findBestTrackForSpm = (tracks: Track[], spm: number, excludeIds: string[] = []): Track => {
+    if (!tracks || tracks.length === 0) return CURATED_TRACKS[0];
+    let pool = tracks.filter(t => !excludeIds.includes(t.id));
+    if (pool.length === 0) {
+      pool = tracks.filter(t => t.id !== playerState.activeTrack?.id);
+    }
+    if (pool.length === 0) {
+      pool = tracks;
+    }
+    let best = pool[0];
+    let minDiff = Infinity;
+    pool.forEach(t => {
+      const diff = Math.abs((t.bpm || 120) - spm);
+      if (diff < minDiff) {
+        minDiff = diff;
+        best = t;
+      }
+    });
+    return best;
+  };
+
   // Update track playback details when player selection modifications occur
   const loadAndPlayTrack = async (track: Track, shouldPlayNow = playerState.isPlaying) => {
     if (!audioRef.current || !synthRef.current) return;
@@ -304,6 +325,17 @@ export default function App() {
   // Play/Pause Action
   const handlePlayPause = async () => {
     if (!audioRef.current || !synthRef.current) return;
+
+    if (!playerState.isPlaying && (playerState.currentTime === 0 || pendingPlaylistTracks.current) && autoSync) {
+      const pool = pendingPlaylistTracks.current && pendingPlaylistTracks.current.length > 0
+        ? pendingPlaylistTracks.current
+        : currentPlaylistTracks;
+      pendingPlaylistTracks.current = null;
+      setCurrentPlaylistTracks(pool);
+      const bestTrack = findBestTrackForSpm(pool, targetSpm, []);
+      loadAndPlayTrack(bestTrack, true);
+      return;
+    }
 
     if (!playerState.isPlaying && pendingPlaylistTracks.current && pendingPlaylistTracks.current.length > 0) {
       // Pick best track from pending playlist
@@ -597,27 +629,7 @@ export default function App() {
     if (currentPlaylistTracks.length === 0) return;
 
     if (autoSync) {
-      // Auto DJ Mode: find track closest to targetSpm that hasn't been played
-      let unplayedTracks = currentPlaylistTracks.filter(t => !playerState.playedTrackIds.includes(t.id));
-      
-      // If all tracks have been played, reset the history (except current track)
-      if (unplayedTracks.length === 0) {
-        setPlayerState(prev => ({ ...prev, playedTrackIds: playerState.activeTrack ? [playerState.activeTrack.id] : [] }));
-        unplayedTracks = currentPlaylistTracks.filter(t => t.id !== playerState.activeTrack?.id);
-      }
-      
-      if (unplayedTracks.length === 0) return; // Only 1 track in playlist
-
-      let bestTrack = unplayedTracks[0];
-      let minDiff = Infinity;
-      
-      unplayedTracks.forEach(t => {
-        const diff = Math.abs(t.bpm - targetSpm);
-        if (diff < minDiff) {
-          minDiff = diff;
-          bestTrack = t;
-        }
-      });
+      const bestTrack = findBestTrackForSpm(currentPlaylistTracks, targetSpm, playerState.playedTrackIds);
       loadAndPlayTrack(bestTrack, playerState.isPlaying);
       return;
     }
@@ -648,7 +660,7 @@ export default function App() {
     loadAndPlayTrack(currentPlaylistTracks[prevIndex], playerState.isPlaying);
   };
 
-  // Live BPM Sync effect loop (Auto DJ Mode triggers on track end)
+  // Live BPM Sync & Smart Auto DJ effect loop
   useEffect(() => {
     if (!playerState.activeTrack) return;
     
@@ -666,7 +678,29 @@ export default function App() {
     if (!playerState.activeTrack.previewUrl && synthRef.current && playerState.isPlaying) {
       synthRef.current.setSpm(targetSpm);
     }
-  }, [targetSpm, playerState.activeTrack?.id, autoSync]);
+
+    if (!autoSync || currentPlaylistTracks.length === 0) return;
+
+    const bestTrack = findBestTrackForSpm(currentPlaylistTracks, targetSpm, []);
+    if (!bestTrack) return;
+
+    if (!playerState.isPlaying && playerState.currentTime === 0) {
+      if (playerState.activeTrack?.id !== bestTrack.id) {
+        setPlayerState(prev => ({
+          ...prev,
+          activeTrack: bestTrack,
+        }));
+      }
+    } else if (playerState.isPlaying) {
+      const currentBpm = playerState.activeTrack?.bpm || 120;
+      const currentDiff = Math.abs(currentBpm - targetSpm);
+      const bestDiff = Math.abs((bestTrack.bpm || 120) - targetSpm);
+
+      if (currentDiff >= 8 && bestDiff <= currentDiff - 4 && playerState.activeTrack?.id !== bestTrack.id) {
+        loadAndPlayTrack(bestTrack, true);
+      }
+    }
+  }, [targetSpm, playerState.activeTrack?.id, playerState.activeTrack?.bpm, playerState.isPlaying, playerState.currentTime, autoSync, currentPlaylistTracks]);
 
 
 
@@ -1044,6 +1078,15 @@ return (
             targetSpm={targetSpm}
             onPlaylistLoaded={(tracks) => {
               pendingPlaylistTracks.current = tracks;
+              if (tracks && tracks.length > 0) {
+                setCurrentPlaylistTracks(tracks);
+                if (!playerState.isPlaying && autoSync) {
+                  const best = findBestTrackForSpm(tracks, targetSpm, []);
+                  if (best && best.id !== playerState.activeTrack?.id) {
+                    setPlayerState(prev => ({ ...prev, activeTrack: best, currentTime: 0, progress: 0 }));
+                  }
+                }
+              }
             }}
             onSelectTrack={(track, pool, shouldPlay = true) => {
               pendingPlaylistTracks.current = null;

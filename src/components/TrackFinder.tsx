@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from "react";
 import { 
-  Search, Play, AlertCircle, ListMusic, Music, LogOut, Loader2, UserCheck
+  Search, Play, AlertCircle, ListMusic, Music, LogOut, Loader2, User, UserCheck
 } from "lucide-react";
 import { Track } from "../types";
 import { getCachedBpm, setCachedBpm } from "../utils/bpmCache";
