@@ -326,33 +326,22 @@ export default function App() {
   const handlePlayPause = async () => {
     if (!audioRef.current || !synthRef.current) return;
 
-    if (!playerState.isPlaying && (playerState.currentTime === 0 || pendingPlaylistTracks.current) && autoSync) {
-      const pool = pendingPlaylistTracks.current && pendingPlaylistTracks.current.length > 0
-        ? pendingPlaylistTracks.current
-        : currentPlaylistTracks;
-      pendingPlaylistTracks.current = null;
-      setCurrentPlaylistTracks(pool);
-      const bestTrack = findBestTrackForSpm(pool, targetSpm, []);
-      loadAndPlayTrack(bestTrack, true);
-      return;
-    }
+    if (!playerState.isPlaying) {
+      const isInitialOrPending = playerState.currentTime === 0 || !audioRef.current.src || audioRef.current.src.endsWith(window.location.host + '/') || pendingPlaylistTracks.current;
+      if (isInitialOrPending) {
+        const pool = (pendingPlaylistTracks.current && pendingPlaylistTracks.current.length > 0)
+          ? pendingPlaylistTracks.current
+          : (currentPlaylistTracks.length > 0 ? currentPlaylistTracks : CURATED_TRACKS);
+        pendingPlaylistTracks.current = null;
+        setCurrentPlaylistTracks(pool);
 
-    if (!playerState.isPlaying && pendingPlaylistTracks.current && pendingPlaylistTracks.current.length > 0) {
-      // Pick best track from pending playlist
-      let bestTrack = pendingPlaylistTracks.current[0];
-      let minDiff = 999;
-      pendingPlaylistTracks.current.forEach((t: Track) => {
-        const diff = Math.abs((t.bpm || 120) - targetSpm);
-        if (diff < minDiff) {
-          minDiff = diff;
-          bestTrack = t;
+        let targetTrack = playerState.activeTrack;
+        if (autoSync || !targetTrack) {
+          targetTrack = findBestTrackForSpm(pool, targetSpm, []);
         }
-      });
-      const pool = pendingPlaylistTracks.current;
-      pendingPlaylistTracks.current = null; // clear it
-      setCurrentPlaylistTracks(pool);
-      loadAndPlayTrack(bestTrack, true);
-      return;
+        loadAndPlayTrack(targetTrack, true);
+        return;
+      }
     }
 
     if (!playerState.activeTrack) return;
@@ -660,7 +649,7 @@ export default function App() {
     loadAndPlayTrack(currentPlaylistTracks[prevIndex], playerState.isPlaying);
   };
 
-  // Live BPM Sync & Smart Auto DJ effect loop
+  // Live BPM Sync effect loop
   useEffect(() => {
     if (!playerState.activeTrack) return;
     
@@ -678,29 +667,19 @@ export default function App() {
     if (!playerState.activeTrack.previewUrl && synthRef.current && playerState.isPlaying) {
       synthRef.current.setSpm(targetSpm);
     }
+  }, [targetSpm, playerState.activeTrack?.id, autoSync]);
 
-    if (!autoSync || currentPlaylistTracks.length === 0) return;
-
-    const bestTrack = findBestTrackForSpm(currentPlaylistTracks, targetSpm, []);
-    if (!bestTrack) return;
-
-    if (!playerState.isPlaying && playerState.currentTime === 0) {
-      if (playerState.activeTrack?.id !== bestTrack.id) {
-        setPlayerState(prev => ({
-          ...prev,
-          activeTrack: bestTrack,
-        }));
-      }
-    } else if (playerState.isPlaying) {
-      const currentBpm = playerState.activeTrack?.bpm || 120;
-      const currentDiff = Math.abs(currentBpm - targetSpm);
-      const bestDiff = Math.abs((bestTrack.bpm || 120) - targetSpm);
-
-      if (currentDiff >= 8 && bestDiff <= currentDiff - 4 && playerState.activeTrack?.id !== bestTrack.id) {
-        loadAndPlayTrack(bestTrack, true);
-      }
+  // When stopped, update the activeTrack preview if targetSpm changes in autoSync mode
+  useEffect(() => {
+    if (!autoSync || playerState.isPlaying || playerState.currentTime > 0 || currentPlaylistTracks.length === 0) return;
+    const best = findBestTrackForSpm(currentPlaylistTracks, targetSpm, []);
+    if (best && best.id !== playerState.activeTrack?.id) {
+      setPlayerState(prev => ({
+        ...prev,
+        activeTrack: best,
+      }));
     }
-  }, [targetSpm, playerState.activeTrack?.id, playerState.activeTrack?.bpm, playerState.isPlaying, playerState.currentTime, autoSync, currentPlaylistTracks]);
+  }, [targetSpm, autoSync]);
 
 
 
