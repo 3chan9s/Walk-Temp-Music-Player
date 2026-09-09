@@ -1042,14 +1042,16 @@ async function startServer() {
   });
 
   // Serve static files / mount Vite
-  if (process.env.NODE_ENV !== "production") {
+  const isCompiled = __dirname.endsWith('dist') || __dirname.endsWith('dist\\') || __dirname.endsWith('dist/');
+  if (process.env.NODE_ENV !== "production" && !isCompiled) {
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: "spa",
     });
     app.use(vite.middlewares);
   } else {
-    const distPath = path.join(process.cwd(), 'dist');
+    // If running from dist/server.cjs, the distPath is just __dirname
+    const distPath = isCompiled ? __dirname : path.join(process.cwd(), 'dist');
     app.use(express.static(distPath));
     app.get('*', (req, res) => {
       res.sendFile(path.join(distPath, 'index.html'));

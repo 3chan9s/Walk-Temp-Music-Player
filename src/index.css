@@ -1,1 +1,34 @@
 @import "tailwindcss";
+
+/* Legacy Android 9 WebView Fallbacks */
+:root {
+  --fallback-bg: #0f172a;
+  --fallback-text: #f1f5f9;
+}
+body {
+  background-color: var(--fallback-bg) !important;
+  color: var(--fallback-text) !important;
+}
+.bg-slate-900 { background-color: #0f172a !important; }
+.bg-slate-800 { background-color: #1e293b !important; }
+.bg-slate-700 { background-color: #334155 !important; }
+.bg-indigo-600 { background-color: #4f46e5 !important; }
+.bg-indigo-700 { background-color: #4338ca !important; }
+.bg-indigo-500 { background-color: #6366f1 !important; }
+.bg-blue-500 { background-color: #3b82f6 !important; }
+.bg-red-500 { background-color: #ef4444 !important; }
+.bg-green-500 { background-color: #22c55e !important; }
+
+.text-slate-100 { color: #f1f5f9 !important; }
+.text-slate-200 { color: #e2e8f0 !important; }
+.text-slate-300 { color: #cbd5e1 !important; }
+.text-slate-400 { color: #94a3b8 !important; }
+.text-slate-500 { color: #64748b !important; }
+.text-indigo-400 { color: #818cf8 !important; }
+.text-green-400 { color: #4ade80 !important; }
+.text-red-400 { color: #f87171 !important; }
+.text-blue-400 { color: #60a5fa !important; }
+
+.border-slate-700 { border-color: #334155 !important; }
+.border-slate-800 { border-color: #1e293b !important; }
+.border-indigo-500 { border-color: #6366f1 !important; }
