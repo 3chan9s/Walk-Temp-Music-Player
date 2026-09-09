@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">WalkTempo</string>
+    <string name="title_activity_main">WalkTempo</string>
+    <string name="package_name">com.walktempo.app</string>
+    <string name="custom_url_scheme">com.walktempo.app</string>
+</resources>
