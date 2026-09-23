@@ -1,3 +1,23 @@
+export interface NavigationGoal {
+  destination: {
+    lat: number;
+    lon: number;
+    name: string;
+  } | null;
+  arrivalTime: string; // "HH:MM" format
+  status: 'idle' | 'active' | 'arrived' | 'late';
+}
+
+export interface NavigationState {
+  goal: NavigationGoal;
+  currentLat: number | null;
+  currentLon: number | null;
+  remainingDistanceM: number | null;
+  remainingSeconds: number | null;
+  requiredSpm: number | null;
+  progressPercent: number;
+}
+
 export interface Track {
   id: string;
   name: string;

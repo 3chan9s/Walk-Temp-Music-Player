@@ -2,13 +2,14 @@ import { useState, useEffect, useRef } from "react";
 import { 
   Flame, Heart, Smartphone, HelpCircle, 
   Map, Milestone, RefreshCw, Zap, Sliders, 
-  Check, Settings, Activity, Footprints, Info 
+  Check, Settings, Activity, Footprints, Info, Navigation
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import DynamicShoe from "./components/DynamicShoe";
 import SpotifySetupGuide from "./components/SpotifySetupGuide";
 import PlayerControls from "./components/PlayerControls";
 import TrackFinder from "./components/TrackFinder";
+import GoalNavigationMode from "./components/GoalNavigationMode";
 import { Track, PlayerState, GaitType, PacePreset } from "./types";
 import { setCachedBpm } from "./utils/bpmCache";
 import { CURATED_TRACKS } from "./data/curatedTracks";
@@ -28,6 +29,7 @@ export default function App() {
   const [targetSpm, setTargetSpm] = useState<number>(120);
   const [autoSync, setAutoSync] = useState<boolean>(true);
   const [spotifyConfigured, setSpotifyConfigured] = useState<boolean>(false);
+  const [appMode, setAppMode] = useState<'normal' | 'navigation'>('normal');
 
   // Sensor states
   const [isMotionActive, setIsMotionActive] = useState<boolean>(true);
@@ -875,13 +877,57 @@ return (
         </div>
       </header>
 
+      {/* Mode Tab Switcher */}
+      <div className="border-b border-slate-900 bg-slate-950/60 backdrop-blur-sm sticky top-[73px] z-40">
+        <div className="max-w-7xl mx-auto px-6 flex gap-1 py-2">
+          <button
+            onClick={() => setAppMode('normal')}
+            className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold transition-all ${
+              appMode === 'normal'
+                ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                : 'text-slate-500 hover:text-slate-300 hover:bg-slate-900'
+            }`}
+          >
+            <Sliders className="w-4 h-4" />
+            通常モード
+          </button>
+          <button
+            onClick={() => setAppMode('navigation')}
+            className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold transition-all ${
+              appMode === 'navigation'
+                ? 'bg-blue-500/15 text-blue-300 border border-blue-500/30'
+                : 'text-slate-500 hover:text-slate-300 hover:bg-slate-900'
+            }`}
+          >
+            <Navigation className="w-4 h-4" />
+            目的地ナビ
+          </button>
+        </div>
+      </div>
+
       {/* Main Grid Workspace */}
       <main className="flex-1 max-w-7xl w-full mx-auto p-4 md:p-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         
         {/* LEFT COLUMN: Cadence Input & Physical Tracking Station */}
         <section className="col-span-1 lg:col-span-5 space-y-6">
-          
-          {/* Cadence Velocity State Board */}
+
+          {/* NAVIGATION MODE PANEL */}
+          {appMode === 'navigation' && (
+            <div className="w-full bg-slate-900 border border-blue-500/20 rounded-2xl p-5 shadow-xl relative overflow-hidden">
+              <div className="absolute top-0 left-0 w-32 h-32 bg-blue-500/5 blur-[60px] rounded-full pointer-events-none" />
+              <h3 className="font-bold text-sm text-slate-200 mb-4 flex items-center gap-1.5">
+                <Navigation className="w-4 h-4 text-blue-400" />
+                目的地ナビゲーション
+              </h3>
+              <GoalNavigationMode
+                onSpmChange={(spm) => setTargetSpm(spm)}
+                isPlaying={playerState.isPlaying}
+                targetSpm={targetSpm}
+              />
+            </div>
+          )}
+
+          {/* NORMAL MODE: Cadence Velocity State Board */}
           <div className="w-full bg-slate-900 border border-slate-800/80 rounded-2xl p-6 shadow-xl relative overflow-hidden" id="pace-board">
             <div className="absolute top-0 left-0 w-24 h-24 bg-emerald-500/5 blur-[50px] rounded-full pointer-events-none" />
             
