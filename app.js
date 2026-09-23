@@ -33,13 +33,14 @@ document.addEventListener('DOMContentLoaded', () => {
     let songBPM = 120;
     let isPlaying = false;
     let isDynamicSpeedMode = true; // true = Stretch speed, false = Match song (1.0x)
+    let spotifyFetchTimeout = null;
 
     if (modeToggleBtn) {
         modeToggleBtn.textContent = 'MODE: SPEED SYNC';
     }
 
     // --- Core Functions ---
-    function updatePace(newSPM) {
+    async function updatePace(newSPM) {
         currentSPM = Math.min(180, Math.max(60, Math.round(newSPM)));
         if (spmTelemetry) spmTelemetry.textContent = currentSPM;
         
@@ -47,12 +48,34 @@ document.addEventListener('DOMContentLoaded', () => {
             // MATCH TRACK MODE: Speed is strictly 1.0x. Song BPM matches user SPM.
             songBPM = currentSPM; 
             if (bpmTelemetry) bpmTelemetry.textContent = songBPM;
-            if (nowPlayingText) nowPlayingText.textContent = `Demo Track (${songBPM} BPM)`;
+            if (nowPlayingText) nowPlayingText.textContent = `Searching Spotify... (${songBPM} BPM)`;
             
             // Restart audio to simulate loading a new track that matches the new BPM
             if (isPlaying) {
                 audio.currentTime = Math.random() * 30; // Jump to random spot to simulate new song
             }
+            
+            // Debounce Spotify API calls
+            if (spotifyFetchTimeout) clearTimeout(spotifyFetchTimeout);
+            spotifyFetchTimeout = setTimeout(async () => {
+                if (window.getRecommendationsByBPM && localStorage.getItem('spotify_access_token')) {
+                    try {
+                        const tracks = await window.getRecommendationsByBPM(songBPM);
+                        if (tracks && tracks.length > 0) {
+                            const track = tracks[0];
+                            if (nowPlayingText) nowPlayingText.textContent = `${track.name} - ${track.artists[0].name}`;
+                            // Optionally play the track if user has premium
+                            // if (isPlaying) window.playSpotifyTrack(track.uri);
+                        } else {
+                            if (nowPlayingText) nowPlayingText.textContent = `No track found (${songBPM} BPM)`;
+                        }
+                    } catch (e) {
+                        if (nowPlayingText) nowPlayingText.textContent = `Spotify Error (${songBPM} BPM)`;
+                    }
+                } else {
+                    if (nowPlayingText) nowPlayingText.textContent = `Demo Track (${songBPM} BPM) - Login to Spotify`;
+                }
+            }, 800);
         }
         
         updateRate();
@@ -86,7 +109,13 @@ document.addEventListener('DOMContentLoaded', () => {
             } else {
                 audio.play();
                 isPlaying = true;
-                if (nowPlayingText) nowPlayingText.textContent = isDynamicSpeedMode ? "Demo Track (Speed Sync)" : `Demo Track (${songBPM} BPM)`;
+                if (nowPlayingText) {
+                    if (isDynamicSpeedMode) {
+                        nowPlayingText.textContent = "Demo Track (Speed Sync)";
+                    } else if (!localStorage.getItem('spotify_access_token')) {
+                        nowPlayingText.textContent = `Demo Track (${songBPM} BPM)`;
+                    }
+                }
                 playButton.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-pause w-6 h-6 fill-current" aria-hidden="true"><rect width="4" height="16" x="6" y="4"></rect><rect width="4" height="16" x="14" y="4"></rect></svg>`;
             }
         });
@@ -116,7 +145,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 // Immediately align song BPM to current SPM
                 songBPM = currentSPM;
                 if (bpmTelemetry) bpmTelemetry.textContent = songBPM;
-                if (nowPlayingText) nowPlayingText.textContent = `Demo Track (${songBPM} BPM)`;
+                updatePace(currentSPM); // Re-trigger updatePace to trigger the Spotify fetch
             }
             updateRate();
         });
