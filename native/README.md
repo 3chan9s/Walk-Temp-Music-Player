@@ -1,0 +1,89 @@
+# BeatWalk（Android ネイティブ版）
+
+「BeatWalk 機能仕様書 v1.0.0」に基づく Kotlin / Jetpack Compose 実装です。
+現在は **Phase 1-2（基盤構築 + BPM 連動再生モード）** まで実装しています。
+
+## 実装状況
+
+| 機能 | 状態 | 備考 |
+|---|---|---|
+| F-01 歩行テンポ検出 | ✅ | 加速度 50 Hz・LPF 5 Hz・ピーク検出・直近 8 歩平均・EWMA α=0.3・2 秒静止判定 |
+| F-02 BPM 連動再生 | ✅ | ±5 BPM 検索・±7 BPM 変化でキューイング・優先プレイリスト・直近 10 曲除外 |
+| F-05 Spotify 認証 | ✅ | OAuth 2.0 PKCE（`beatwalk://callback`）、トークンは Android Keystore AES-256-GCM で保存 |
+| F-06 プレイリスト管理 | ✅ | Spotify 同期・曲取得・BPM 手動登録（タップテンポ）・検索追加・Web 版 JSON の入出力 |
+| F-03 ナビゲーション | ⏳ Phase 4 | osmdroid + OSRM で実装予定 |
+| F-04 キャリブレーション | ⏳ Phase 3 | |
+| F-07 / F-08 | ⏳ Phase 5 | |
+
+画面: S-01 スプラッシュ / S-02 ホーム / S-03 BPM 連動再生 / S-09 Spotify 連携 + プレイリスト管理
+
+## 仕様書からの変更点
+
+- **再生制御には Spotify Android SDK（App Remote 0.8.0）を使用**します。Web API の `/me/player/*` は使いません。
+  端末に Spotify アプリがインストールされ、ログインしている必要があります。
+- **曲の BPM はローカル BPM DB（Room）で管理**します。Spotify の Audio Features API は新規アプリでは 403 になる
+  （2024年11月に提供終了）ためです。API を試して 403 なら、以後は呼び出さずに手動登録 / JSON インポートを使います。
+- **2026年2月の Spotify Development Mode 変更**への対応:
+  - プレイリストの曲は `GET /playlists/{id}/items` で取得します。取得できるのは**自分が所有または共同編集しているプレイリストのみ**です。
+  - 検索 `limit` の上限は 10 です。
+  - App のオーナーは Spotify Premium が必須で、利用できるユーザーは 5 人までです。
+- 選曲の判定は仕様どおり 2 秒ごとですが、BPM 表示は 1 歩ごとに更新します（§7.1 の「レイテンシ 500ms 以内」を満たすため）。
+- 選曲が切り替わるタイミング: 初回は即時再生します。以降は BPM が ±7 以上変化したとき、または曲の残りが 15 秒を切ったときに次の曲をキューに追加します。
+  「次の曲」ボタンを押すと即時に切り替わります。
+
+## セットアップ
+
+### 1. Spotify Developer Dashboard
+
+https://developer.spotify.com/dashboard でアプリを作成し、次のとおり設定します。
+
+- **Redirect URI**: `beatwalk://callback`
+- **APIs used**: `Web API` と `Android` にチェックを入れる
+- **Android packages**:
+  - Package name: `com.beatwalk.app`
+  - SHA1: デバッグ鍵の場合は下のコマンドで確認します（このPCのデバッグ鍵は `96:07:CC:01:01:1D:91:63:4C:4F:B1:BE:01:0F:35:0F:BB:74:BD:F9`）
+    ```
+    keytool -list -v -keystore ~/.android/debug.keystore -alias androiddebugkey -storepass android
+    ```
+- **User Management**: 自分以外のアカウントでも試す場合は、そのアカウントを追加します
+
+### 2. Client ID の設定
+
+`native/local.properties`（Git 管理外）に次の行を追加します。
+
+```
+spotify.clientId=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+```
+
+### 3. ビルド
+
+JDK 21 が必要です（Android Studio 同梱の JBR 25 では Gradle 8.14 が動きません）。
+Android Studio で `native/` フォルダを開くか、コマンドラインからビルドします。
+
+```bash
+cd native
+JAVA_HOME=~/.jdks/jbr-21.0.11 ./gradlew testDebugUnitTest assembleDebug
+```
+
+APK の出力先: `app/build/outputs/apk/debug/app-debug.apk`
+
+### 4. 使い方
+
+1. 起動して Spotify でログインします（ブラウザで PKCE 認可 → アプリに戻る）。続いて Spotify アプリ側で App Remote の認可を行います。
+2. ホームの「プレイリスト・BPM 管理」で Spotify と同期し、自分のプレイリストを開いて「Spotify から曲を取得」を押します。
+3. 各曲の BPM を登録します（数値入力またはタップテンポ）。Web 版の `playlistBpmDatabase.json` もインポートできます。
+4. 「BPM 連動」で「歩行セッションを開始」を押して歩き始めます。
+
+## 構成（MVVM + Repository）
+
+```
+app/src/main/java/com/beatwalk/app/
+├─ domain/        StepDetector, CadenceEstimator, TrackSelector（純粋ロジック・JUnit5 テスト済み）, WalkSessionEngine
+├─ data/auth/     PKCE, Keystore 暗号化 TokenStore, SpotifyAuthRepository
+├─ data/remote/   Retrofit SpotifyWebApi, 401 リフレッシュ / 429 Retry-After インターセプター
+├─ data/spotify/  SpotifyPlayerController（App Remote SDK ラッパー）
+├─ data/sensor/   SensorRepository（TYPE_ACCELEROMETER 50 Hz）
+├─ data/local/    Room（tracks / playlists / playlist_tracks / play_history）
+├─ service/       StepDetectionService（Foreground Service, type=health）
+└─ ui/            Compose 画面と ViewModel（BpmViewModel ほか）
+```

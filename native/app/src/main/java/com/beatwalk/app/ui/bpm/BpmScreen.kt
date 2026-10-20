@@ -1,0 +1,326 @@
+package com.beatwalk.app.ui.bpm
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.LibraryMusic
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Shuffle
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.beatwalk.app.data.spotify.RemoteState
+import com.beatwalk.app.domain.CadenceEstimator
+import com.beatwalk.app.ui.common.BackTopBar
+import com.beatwalk.app.ui.theme.PaceRed
+import com.beatwalk.app.ui.theme.PaceYellow
+import com.beatwalk.app.ui.theme.SpotifyGreen
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+
+/** S-03 BPM 連動再生画面。仕様書 §4.1.3 */
+@Composable
+fun BpmScreen(
+    onBack: () -> Unit,
+    onOpenPlaylists: () -> Unit,
+    vm: BpmViewModel = hiltViewModel(),
+) {
+    val context = LocalContext.current
+    val ui by vm.state.collectAsStateWithLifecycle()
+    val s = ui.session
+    val snackbar = remember { SnackbarHostState() }
+    var shownSensorError by rememberSaveable { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) { vm.messages.collect { snackbar.showSnackbar(it) } }
+
+    fun hasActivityPermission() = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||
+        ContextCompat.checkSelfPermission(context, Manifest.permission.ACTIVITY_RECOGNITION) == PackageManager.PERMISSION_GRANTED
+
+    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        vm.start(canRunForegroundService = granted)
+    }
+
+    Scaffold(
+        topBar = {
+            BackTopBar("BPM 連動", onBack = onBack) {
+                IconButton(onClick = onOpenPlaylists) { Icon(Icons.Filled.LibraryMusic, contentDescription = "プレイリスト管理") }
+            }
+        },
+        snackbarHost = { SnackbarHost(snackbar) },
+    ) { padding ->
+        Column(
+            Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            if (ui.remote is RemoteState.Error) {
+                Text(
+                    (ui.remote as RemoteState.Error).message,
+                    color = PaceRed,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+
+            PulseBpm(bpm = ui.currentBpm, pulse = s.stepPulse, active = s.running && (s.walking || s.manualMode))
+
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                Stat("歩数", "${s.steps}")
+                Stat("目標 BPM", ui.trackBpm?.let { "%.0f".format(it) } ?: "--")
+                val diff = ui.bpmDiff
+                Stat(
+                    "BPM 差分",
+                    diff?.let { if (it > 0) "+$it" else "$it" } ?: "--",
+                    color = when {
+                        diff == null -> MaterialTheme.colorScheme.onSurface
+                        abs(diff) <= 5 -> SpotifyGreen
+                        abs(diff) < 7 -> PaceYellow
+                        else -> PaceRed
+                    },
+                )
+            }
+            if (s.running) {
+                Text(
+                    when {
+                        s.manualMode -> "手動 BPM モード"
+                        s.autoPaused -> "静止中のため一時停止しています"
+                        s.walking -> if (s.lastSelectionInRange) "歩行中" else "±5 BPM の曲がないため最も近い曲を再生中"
+                        else -> "歩き始めると再生が始まります"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            NowPlayingCard(ui)
+
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = vm::previous) { Icon(Icons.Filled.SkipPrevious, "前の曲", Modifier.size(36.dp)) }
+                FilledIconButton(onClick = vm::togglePlayPause, modifier = Modifier.size(64.dp)) {
+                    val playing = ui.nowPlaying?.isPaused == false
+                    Icon(if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (playing) "一時停止" else "再生", Modifier.size(36.dp))
+                }
+                IconButton(onClick = vm::next) { Icon(Icons.Filled.SkipNext, "次の曲", Modifier.size(36.dp)) }
+                IconButton(
+                    onClick = vm::toggleShuffle,
+                    colors = IconButtonDefaults.iconButtonColors(
+                        contentColor = if (s.shuffle) SpotifyGreen else MaterialTheme.colorScheme.onSurfaceVariant,
+                    ),
+                ) { Icon(Icons.Filled.Shuffle, "シャッフル") }
+            }
+
+            ManualModeCard(
+                manual = s.manualMode,
+                bpm = s.manualBpm,
+                onManualChange = vm::setManualMode,
+                onBpmChange = vm::setManualBpm,
+            )
+
+            if (s.running) {
+                Button(
+                    onClick = vm::stop,
+                    colors = ButtonDefaults.buttonColors(containerColor = PaceRed),
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("セッションを終了") }
+            } else {
+                Button(
+                    onClick = {
+                        if (hasActivityPermission()) vm.start(canRunForegroundService = true)
+                        else permissionLauncher.launch(Manifest.permission.ACTIVITY_RECOGNITION)
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("歩行セッションを開始") }
+            }
+            Spacer(Modifier.size(8.dp))
+        }
+    }
+
+    // 仕様書 §9 センサー利用不可: エラーダイアログを出して手動入力モードへ
+    val sensorError = s.sensorError
+    if (sensorError != null && sensorError != shownSensorError) {
+        AlertDialog(
+            onDismissRequest = { shownSensorError = sensorError },
+            title = { Text("センサーを利用できません") },
+            text = { Text("$sensorError\nBPM 手動入力モードに切り替えました。スライダーで BPM を指定してください。") },
+            confirmButton = { TextButton(onClick = { shownSensorError = sensorError }) { Text("OK") } },
+        )
+    }
+}
+
+/** 大型デジタル BPM 表示 + 歩行ピーク同期パルス */
+@Composable
+private fun PulseBpm(bpm: Int?, pulse: Long, active: Boolean) {
+    val ring = remember { Animatable(0f) }
+    LaunchedEffect(pulse) {
+        if (pulse > 0) {
+            ring.snapTo(0f)
+            launch { ring.animateTo(1f, tween(600, easing = FastOutSlowInEasing)) }
+        }
+    }
+    val color = if (active) SpotifyGreen else MaterialTheme.colorScheme.onSurfaceVariant
+    Box(Modifier.size(240.dp), contentAlignment = Alignment.Center) {
+        Canvas(Modifier.fillMaxSize()) {
+            val base = size.minDimension / 2 * 0.72f
+            drawCircle(color.copy(alpha = 0.25f), radius = base, style = Stroke(width = 6.dp.toPx()))
+            if (active && ring.value in 0.001f..0.999f) {
+                drawCircle(
+                    color.copy(alpha = 1f - ring.value),
+                    radius = base + (size.minDimension / 2 - base) * ring.value,
+                    style = Stroke(width = (8 * (1 - ring.value) + 1).dp.toPx()),
+                )
+            }
+        }
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                bpm?.toString() ?: "--",
+                fontSize = 80.sp,
+                fontWeight = FontWeight.Bold,
+                fontFamily = FontFamily.Monospace,
+                color = if (bpm != null) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text("BPM（歩/分）", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun Stat(label: String, value: String, color: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.onSurface) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(value, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold, color = color, fontFamily = FontFamily.Monospace)
+        Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun NowPlayingCard(ui: BpmUiState) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            val art = ui.albumArt
+            if (art != null) {
+                Image(
+                    art.asImageBitmap(), contentDescription = "アルバムアート",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.size(72.dp).clip(RoundedCornerShape(8.dp)),
+                )
+            } else {
+                Box(
+                    Modifier.size(72.dp).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
+                    contentAlignment = Alignment.Center,
+                ) { Icon(Icons.Filled.MusicNote, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+            }
+            Column(Modifier.weight(1f)) {
+                val np = ui.nowPlaying
+                Text(np?.name ?: "再生していません", style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(np?.artist.orEmpty(), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (np != null) {
+                    Text(
+                        ui.trackBpm?.let { "曲 BPM %.0f".format(it) } ?: "BPM 未登録の曲",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ManualModeCard(manual: Boolean, bpm: Int, onManualChange: (Boolean) -> Unit, onBpmChange: (Int) -> Unit) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("BPM 手動入力", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        "センサーを使わずに指定 BPM で選曲します",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(checked = manual, onCheckedChange = onManualChange)
+            }
+            if (manual) {
+                Text("$bpm BPM", fontFamily = FontFamily.Monospace)
+                Slider(
+                    value = bpm.toFloat(),
+                    onValueChange = { onBpmChange(it.toInt()) },
+                    valueRange = CadenceEstimator.MIN_BPM.toFloat()..CadenceEstimator.MAX_BPM.toFloat(),
+                )
+            }
+        }
+    }
+}

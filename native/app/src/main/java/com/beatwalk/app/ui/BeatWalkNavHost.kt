@@ -1,0 +1,88 @@
+package com.beatwalk.app.ui
+
+import androidx.compose.runtime.Composable
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import com.beatwalk.app.ui.bpm.BpmScreen
+import com.beatwalk.app.ui.home.HomeScreen
+import com.beatwalk.app.ui.playlists.PlaylistDetailScreen
+import com.beatwalk.app.ui.playlists.PlaylistsScreen
+import com.beatwalk.app.ui.playlists.TrackSearchScreen
+import com.beatwalk.app.ui.splash.SplashScreen
+import com.beatwalk.app.ui.spotify.SpotifyLinkScreen
+
+/** 画面遷移。仕様書 §10（Phase 1-2 の範囲: S-01 / S-02 / S-03 / S-09 + F-06 プレイリスト管理） */
+object Routes {
+    const val SPLASH = "splash"
+    const val SPOTIFY = "spotify?onboarding={onboarding}"
+    const val HOME = "home"
+    const val BPM = "bpm"
+    const val PLAYLISTS = "playlists"
+    const val PLAYLIST_DETAIL = "playlist/{id}"
+    const val SEARCH = "search"
+
+    fun spotify(onboarding: Boolean) = "spotify?onboarding=$onboarding"
+    fun playlist(id: String) = "playlist/${android.net.Uri.encode(id)}"
+}
+
+@Composable
+fun BeatWalkNavHost() {
+    val nav = rememberNavController()
+    NavHost(navController = nav, startDestination = Routes.SPLASH) {
+        composable(Routes.SPLASH) {
+            SplashScreen(onReady = { loggedIn ->
+                nav.navigate(if (loggedIn) Routes.HOME else Routes.spotify(onboarding = true)) {
+                    popUpTo(Routes.SPLASH) { inclusive = true }
+                }
+            })
+        }
+        composable(
+            Routes.SPOTIFY,
+            arguments = listOf(navArgument("onboarding") { type = NavType.BoolType; defaultValue = false }),
+        ) { entry ->
+            val onboarding = entry.arguments?.getBoolean("onboarding") ?: false
+            SpotifyLinkScreen(
+                onboarding = onboarding,
+                onContinue = {
+                    if (onboarding) {
+                        nav.navigate(Routes.HOME) { popUpTo(Routes.SPOTIFY) { inclusive = true } }
+                    } else {
+                        nav.popBackStack()
+                    }
+                },
+            )
+        }
+        composable(Routes.HOME) {
+            HomeScreen(
+                onOpenBpm = { nav.navigate(Routes.BPM) },
+                onOpenPlaylists = { nav.navigate(Routes.PLAYLISTS) },
+                onOpenSpotify = { nav.navigate(Routes.spotify(onboarding = false)) },
+            )
+        }
+        composable(Routes.BPM) {
+            BpmScreen(
+                onBack = { nav.popBackStack() },
+                onOpenPlaylists = { nav.navigate(Routes.PLAYLISTS) },
+            )
+        }
+        composable(Routes.PLAYLISTS) {
+            PlaylistsScreen(
+                onBack = { nav.popBackStack() },
+                onOpenPlaylist = { nav.navigate(Routes.playlist(it)) },
+                onOpenSearch = { nav.navigate(Routes.SEARCH) },
+            )
+        }
+        composable(
+            Routes.PLAYLIST_DETAIL,
+            arguments = listOf(navArgument("id") { type = NavType.StringType }),
+        ) {
+            PlaylistDetailScreen(onBack = { nav.popBackStack() })
+        }
+        composable(Routes.SEARCH) {
+            TrackSearchScreen(onBack = { nav.popBackStack() })
+        }
+    }
+}
