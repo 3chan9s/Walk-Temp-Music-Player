@@ -128,10 +128,17 @@ class SpotifyPlayerController @Inject constructor(
     private fun subscribePlayerState(appRemote: SpotifyAppRemote) {
         playerSubscription?.cancel()
         playerSubscription = appRemote.playerApi.subscribeToPlayerState().setEventCallback { ps ->
+            applyPlayerState(appRemote, ps)
+        }
+    }
+
+    /** Spotify の再生状態を [nowPlaying] に反映する */
+    private fun applyPlayerState(appRemote: SpotifyAppRemote, ps: PlayerState) {
+        run {
             val track = ps.track
             if (track == null) {
                 _nowPlaying.value = null
-                return@setEventCallback
+                return
             }
             val previousImage = _nowPlaying.value?.imageUri
             _nowPlaying.value = NowPlaying(
@@ -155,13 +162,24 @@ class SpotifyPlayerController @Inject constructor(
         }
     }
 
+    /**
+     * Spotify の最新の再生状態を取得する（購読の初回通知を待たずに確実に知りたいとき用）。
+     * 一時停止中の曲を続きから再生するかの判定に使う。
+     */
+    suspend fun fetchNowPlaying(): NowPlaying? {
+        val appRemote = ensureConnected()
+        val ps = command { it.playerApi.playerState }
+        withContext(Dispatchers.Main) { applyPlayerState(appRemote, ps) }
+        return _nowPlaying.value
+    }
+
     suspend fun play(uri: String) = command { it.playerApi.play(uri) }
     suspend fun queue(uri: String) = command { it.playerApi.queue(uri) }
     suspend fun pause() = command { it.playerApi.pause() }
     suspend fun resume() = command { it.playerApi.resume() }
     suspend fun skipNext() = command { it.playerApi.skipNext() }
     suspend fun skipPrevious() = command { it.playerApi.skipPrevious() }
-    suspend fun setShuffle(enabled: Boolean) = command { it.playerApi.setShuffle(enabled) }
+    suspend fun seekTo(positionMs: Long) = command { it.playerApi.seekTo(positionMs) }
 
     fun disconnect() {
         playerSubscription?.cancel()

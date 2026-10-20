@@ -6,6 +6,7 @@ import com.beatwalk.app.BuildConfig
 import com.beatwalk.app.data.local.BeatWalkDatabase
 import com.beatwalk.app.data.local.MusicDao
 import com.beatwalk.app.data.remote.AuthInterceptor
+import com.beatwalk.app.data.remote.DeezerApi
 import com.beatwalk.app.data.remote.RateLimitInterceptor
 import com.beatwalk.app.data.remote.SpotifyWebApi
 import com.beatwalk.app.data.remote.TokenAuthenticator
@@ -89,10 +90,22 @@ object AppModule {
         .build()
         .create(SpotifyWebApi::class.java)
 
+    /** Deezer は認証不要なので Spotify のトークンを付けないクライアントを使う */
+    @Provides
+    @Singleton
+    fun provideDeezerApi(@PlainHttpClient client: OkHttpClient, json: Json): DeezerApi = Retrofit.Builder()
+        .baseUrl("https://api.deezer.com/")
+        .client(client)
+        .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
+        .build()
+        .create(DeezerApi::class.java)
+
     @Provides
     @Singleton
     fun provideDatabase(@ApplicationContext context: Context): BeatWalkDatabase =
-        Room.databaseBuilder(context, BeatWalkDatabase::class.java, "beatwalk.db").build()
+        Room.databaseBuilder(context, BeatWalkDatabase::class.java, "beatwalk.db")
+            .addMigrations(BeatWalkDatabase.MIGRATION_1_2)
+            .build()
 
     @Provides
     fun provideMusicDao(db: BeatWalkDatabase): MusicDao = db.musicDao()

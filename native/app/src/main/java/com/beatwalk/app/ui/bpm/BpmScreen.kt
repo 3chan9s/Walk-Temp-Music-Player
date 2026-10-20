@@ -28,7 +28,6 @@ import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.AlertDialog
@@ -39,7 +38,6 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
@@ -78,6 +76,12 @@ import com.beatwalk.app.ui.theme.PaceYellow
 import com.beatwalk.app.ui.theme.SpotifyGreen
 import kotlinx.coroutines.launch
 import kotlin.math.abs
+import androidx.compose.foundation.layout.height
+import androidx.compose.runtime.mutableLongStateOf
+import com.beatwalk.app.data.spotify.NowPlaying
+import kotlinx.coroutines.delay
+import kotlin.math.roundToInt
+import androidx.compose.ui.text.style.TextAlign
 
 /** S-03 BPM 連動再生画面。仕様書 §4.1.3 */
 @Composable
@@ -97,8 +101,19 @@ fun BpmScreen(
     fun hasActivityPermission() = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||
         ContextCompat.checkSelfPermission(context, Manifest.permission.ACTIVITY_RECOGNITION) == PackageManager.PERMISSION_GRANTED
 
+    // 歩行検出の権限が未許可なら先に要求し、結果に応じて再生/次の曲の操作を続ける
+    var pendingAction by remember { mutableStateOf<((Boolean) -> Unit)?>(null) }
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        vm.start(canRunForegroundService = granted)
+        pendingAction?.invoke(granted)
+        pendingAction = null
+    }
+    fun withActivityPermission(action: (Boolean) -> Unit) {
+        if (s.running || hasActivityPermission()) {
+            action(true)
+        } else {
+            pendingAction = action
+            permissionLauncher.launch(Manifest.permission.ACTIVITY_RECOGNITION)
+        }
     }
 
     Scaffold(
@@ -143,20 +158,21 @@ fun BpmScreen(
                     },
                 )
             }
-            if (s.running) {
-                Text(
-                    when {
-                        s.manualMode -> "手動 BPM モード"
-                        s.autoPaused -> "静止中のため一時停止しています"
-                        s.walking -> if (s.lastSelectionInRange) "歩行中" else "±5 BPM の曲がないため最も近い曲を再生中"
-                        else -> "歩き始めると再生が始まります"
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+            Text(
+                when {
+                    !s.running -> "再生ボタンを押すと音楽が流れ、歩くテンポに合わせて曲が変わります"
+                    s.manualMode -> "手動 BPM モード"
+                    s.autoPaused -> "立ち止まったため一時停止しています（歩き出すと再開）"
+                    s.provisional -> "仮のテンポ（${s.selectionBpm?.roundToInt() ?: "--"} BPM）で再生中。歩き始めるとテンポに合う曲に切り替わります"
+                    s.walking -> if (s.lastSelectionInRange) "歩くテンポに合わせて再生中" else "±5 BPM の曲がないため最も近い曲を再生中"
+                    else -> "歩き始めるとテンポを計測します"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
 
-            NowPlayingCard(ui)
+            NowPlayingCard(ui, onSeek = vm::seekTo)
 
             Row(
                 Modifier.fillMaxWidth(),
@@ -164,17 +180,14 @@ fun BpmScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(onClick = vm::previous) { Icon(Icons.Filled.SkipPrevious, "前の曲", Modifier.size(36.dp)) }
-                FilledIconButton(onClick = vm::togglePlayPause, modifier = Modifier.size(64.dp)) {
-                    val playing = ui.nowPlaying?.isPaused == false
+                FilledIconButton(
+                    onClick = { withActivityPermission { vm.onPlayPause(canRunForegroundService = it) } },
+                    modifier = Modifier.size(64.dp),
+                ) {
+                    val playing = ui.isPlaying
                     Icon(if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (playing) "一時停止" else "再生", Modifier.size(36.dp))
                 }
-                IconButton(onClick = vm::next) { Icon(Icons.Filled.SkipNext, "次の曲", Modifier.size(36.dp)) }
-                IconButton(
-                    onClick = vm::toggleShuffle,
-                    colors = IconButtonDefaults.iconButtonColors(
-                        contentColor = if (s.shuffle) SpotifyGreen else MaterialTheme.colorScheme.onSurfaceVariant,
-                    ),
-                ) { Icon(Icons.Filled.Shuffle, "シャッフル") }
+                IconButton(onClick = { withActivityPermission { vm.next(canRunForegroundService = it) } }) { Icon(Icons.Filled.SkipNext, "次の曲", Modifier.size(36.dp)) }
             }
 
             ManualModeCard(
@@ -184,21 +197,6 @@ fun BpmScreen(
                 onBpmChange = vm::setManualBpm,
             )
 
-            if (s.running) {
-                Button(
-                    onClick = vm::stop,
-                    colors = ButtonDefaults.buttonColors(containerColor = PaceRed),
-                    modifier = Modifier.fillMaxWidth(),
-                ) { Text("セッションを終了") }
-            } else {
-                Button(
-                    onClick = {
-                        if (hasActivityPermission()) vm.start(canRunForegroundService = true)
-                        else permissionLauncher.launch(Manifest.permission.ACTIVITY_RECOGNITION)
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                ) { Text("歩行セッションを開始") }
-            }
             Spacer(Modifier.size(8.dp))
         }
     }
@@ -260,11 +258,12 @@ private fun Stat(label: String, value: String, color: androidx.compose.ui.graphi
 }
 
 @Composable
-private fun NowPlayingCard(ui: BpmUiState) {
+private fun NowPlayingCard(ui: BpmUiState, onSeek: (Long) -> Unit) {
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
         modifier = Modifier.fillMaxWidth(),
     ) {
+      Column {
         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             val art = ui.albumArt
             if (art != null) {
@@ -292,7 +291,59 @@ private fun NowPlayingCard(ui: BpmUiState) {
                 }
             }
         }
+        ui.nowPlaying?.let { np -> SeekBar(np, onSeek, Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp)) }
+      }
     }
+}
+
+/** 再生バー: 経過時間・残り時間を表示し、ドラッグで巻き戻し・早送りする */
+@Composable
+private fun SeekBar(np: NowPlaying, onSeek: (Long) -> Unit, modifier: Modifier = Modifier) {
+    val duration = np.durationMs.coerceAtLeast(1L)
+    // 再生中は 0.5 秒ごとに位置を進める（Spotify からの通知は曲の切替・操作時のみ届くため）
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(np.isPaused, np.receivedAt) {
+        while (!np.isPaused) {
+            now = System.currentTimeMillis()
+            delay(500)
+        }
+        now = System.currentTimeMillis()
+    }
+    // ドラッグ中の位置（0..1）と、離した後 Spotify から新しい位置が届くまでの目標位置
+    var dragging by remember(np.uri) { mutableStateOf<Float?>(null) }
+    var seekTarget by remember(np.uri) { mutableStateOf<Long?>(null) }
+    LaunchedEffect(np.receivedAt) { seekTarget = null }
+
+    val playedMs = when {
+        dragging != null -> (dragging!! * duration).toLong()
+        seekTarget != null -> seekTarget!!
+        else -> np.estimatedPositionMs(now).coerceIn(0L, duration)
+    }
+    Column(modifier) {
+        Slider(
+            value = playedMs.toFloat() / duration,
+            onValueChange = { dragging = it },
+            onValueChangeFinished = {
+                dragging?.let { fraction ->
+                    val target = (fraction * duration).toLong()
+                    seekTarget = target
+                    onSeek(target)
+                }
+                dragging = null
+            },
+            modifier = Modifier.fillMaxWidth().height(28.dp),
+        )
+        Row(Modifier.fillMaxWidth()) {
+            Text(formatTime(playedMs), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.weight(1f))
+            Text("-" + formatTime(duration - playedMs), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+private fun formatTime(ms: Long): String {
+    val total = (ms.coerceAtLeast(0L) / 1000).toInt()
+    return "%d:%02d".format(total / 60, total % 60)
 }
 
 @Composable

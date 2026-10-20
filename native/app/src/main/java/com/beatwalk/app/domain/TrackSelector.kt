@@ -22,7 +22,7 @@ data class TrackSelection(
 /**
  * 検出 BPM に最も近い曲を選ぶ。仕様書 §4.1.2
  *
- * - 検索レンジは検出 BPM ±5
+ * - 検索レンジは検出 BPM ±5。レンジ内の曲からランダムに選ぶ（同じ曲ばかりにならないように）
  * - 優先プレイリストの曲を先に検索
  * - 直近 10 曲は除外（候補が尽きた場合のみ許可）
  * - レンジ内に曲がなければ最も近い曲で代替
@@ -33,7 +33,6 @@ class TrackSelector(private val random: Random = Random.Default) {
         detectedBpm: Double,
         candidates: List<TrackCandidate>,
         recentTrackIds: List<String>,
-        shuffle: Boolean = false,
     ): TrackSelection? {
         if (candidates.isEmpty()) return null
         val target = CadenceEstimator.clampToRange(detectedBpm)
@@ -48,8 +47,7 @@ class TrackSelector(private val random: Random = Random.Default) {
             val closest = pool.minBy { abs(it.bpm - target) }
             return TrackSelection(closest, target, inRange = false)
         }
-        val pick = if (shuffle) chosenPool.random(random) else chosenPool.minBy { abs(it.bpm - target) }
-        return TrackSelection(pick, target, inRange = true)
+        return TrackSelection(chosenPool.random(random), target, inRange = true)
     }
 
     companion object {

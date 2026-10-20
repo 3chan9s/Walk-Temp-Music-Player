@@ -14,6 +14,7 @@ import com.beatwalk.app.domain.TrackCandidate
 import com.beatwalk.app.domain.TrackSelector
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import retrofit2.HttpException
@@ -47,6 +48,12 @@ class MusicRepository @Inject constructor(
         }
 
     fun observePlaylists(): Flow<List<PlaylistSummary>> = dao.observePlaylistSummaries()
+
+    /** プレイリスト ID → モザイク用のアルバムアート URL（重複を除いて最大 4 枚） */
+    fun observePlaylistMosaics(): Flow<Map<String, List<String>>> =
+        dao.observePlaylistTrackImages().map { rows ->
+            rows.groupBy({ it.playlistId }, { it.imageUrl }).mapValues { (_, urls) -> urls.distinct().take(4) }
+        }
     fun observePlaylist(id: String): Flow<PlaylistEntity?> = dao.observePlaylist(id)
     fun observePlaylistTracks(id: String): Flow<List<TrackEntity>> = dao.observePlaylistTracks(id)
     fun observeTrackByUri(uri: String): Flow<TrackEntity?> = dao.observeTrackByUri(uri)
@@ -205,7 +212,7 @@ class MusicRepository @Inject constructor(
     suspend fun exportBpmJson(): String {
         val now = Instant.now().toString()
         val tracks = dao.tracksWithBpm().associate { t ->
-            t.id to BpmDbTrack(t.id, t.name, t.artist, t.bpm ?: 0f)
+            t.id to BpmDbTrack(t.id, t.name, t.artist, t.bpm ?: 0f, t.bpmSource?.name)
         }
         return json.encodeToString(BpmDbJson.serializer(), BpmDbJson(version = "1.0", updatedAt = now, tracks = tracks))
     }
@@ -222,12 +229,20 @@ class MusicRepository @Inject constructor(
         name = name,
         artist = artists.joinToString(", ") { it.name },
         album = album?.name,
-        imageUrl = album?.images?.lastOrNull { (it.width ?: 0) >= 64 }?.url ?: album?.images?.firstOrNull()?.url,
+        imageUrl = album?.images?.lastOrNull { (it.width ?: 0) >= 300 }?.url ?: album?.images?.firstOrNull()?.url,
         durationMs = durationMs,
+        isrc = externalIds?.isrc,
     )
 
     @Serializable
-    private data class BpmDbTrack(val id: String, val name: String = "", val artist: String = "", val bpm: Float = 0f)
+    private data class BpmDbTrack(
+        val id: String,
+        val name: String = "",
+        val artist: String = "",
+        val bpm: Float = 0f,
+        /** BPM の取得元（MANUAL / DEEZER / ANALYZED 等）。Web 版は無視する追加項目 */
+        val source: String? = null,
+    )
 
     @Serializable
     private data class BpmDbPlaylist(

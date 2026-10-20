@@ -60,6 +60,36 @@ import com.beatwalk.app.ui.common.BpmEditDialog
 import com.beatwalk.app.ui.theme.PaceYellow
 import com.beatwalk.app.ui.theme.SpotifyGreen
 import kotlinx.coroutines.flow.SharedFlow
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.LibraryMusic
+import androidx.compose.material.icons.filled.RadioButtonUnchecked
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import coil3.compose.AsyncImage
+import androidx.compose.material3.TextButton
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 
 @Composable
 private fun MessagesToSnackbar(messages: SharedFlow<String>, host: SnackbarHostState) {
@@ -88,67 +118,189 @@ fun PlaylistsScreen(
 
     Scaffold(
         topBar = {
-            BackTopBar("プレイリスト・BPM 管理", onBack) {
+            BackTopBar("プレイリスト", onBack) {
+                var menuOpen by remember { mutableStateOf(false) }
                 IconButton(onClick = onOpenSearch) { Icon(Icons.Filled.Search, "曲を検索して追加") }
-                IconButton(onClick = { importLauncher.launch(arrayOf("application/json", "text/plain")) }) {
-                    Icon(Icons.Filled.FileUpload, "JSON インポート")
-                }
-                IconButton(onClick = { exportLauncher.launch("beatwalk_bpm_database.json") }) {
-                    Icon(Icons.Filled.FileDownload, "JSON エクスポート")
-                }
                 IconButton(onClick = { vm.sync() }, enabled = !busy) { Icon(Icons.Filled.Refresh, "Spotify と同期") }
+                Box {
+                    IconButton(onClick = { menuOpen = true }) { Icon(Icons.Filled.MoreVert, "その他") }
+                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        DropdownMenuItem(
+                            text = { Text("BPM データをインポート（JSON）") },
+                            leadingIcon = { Icon(Icons.Filled.FileUpload, null) },
+                            onClick = {
+                                menuOpen = false
+                                importLauncher.launch(arrayOf("application/json", "text/plain"))
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("BPM データをエクスポート（JSON）") },
+                            leadingIcon = { Icon(Icons.Filled.FileDownload, null) },
+                            onClick = {
+                                menuOpen = false
+                                exportLauncher.launch("beatwalk_bpm_database.json")
+                            },
+                        )
+                    }
+                }
             }
         },
         snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding)) {
-            if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-            if (vm.audioFeaturesAvailable == false) {
-                Text(
-                    "このアプリでは Spotify Audio Features API が利用できないため、曲の BPM は手動登録または JSON インポートで管理します。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = PaceYellow,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                )
-            }
-            Text(
-                "★ = 優先検索するプレイリスト　スイッチ = 選曲対象に含める",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-            )
-            LazyColumn(Modifier.fillMaxSize()) {
-                items(playlists, key = { it.playlist.id }) { summary ->
-                    val p = summary.playlist
-                    ListItem(
-                        modifier = Modifier.clickable { onOpenPlaylist(p.id) },
-                        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background),
-                        leadingContent = {
-                            IconButton(onClick = { vm.setPreferred(p.id, !p.preferred) }) {
-                                Icon(
-                                    if (p.preferred) Icons.Filled.Star else Icons.Filled.StarBorder,
-                                    contentDescription = "優先",
-                                    tint = if (p.preferred) PaceYellow else MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        },
-                        headlineContent = { Text(p.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        supportingContent = {
-                            val owner = p.ownerName?.let { "$it ・ " }.orEmpty()
-                            val status = when {
-                                !p.canReadItems -> "他ユーザーのプレイリストは曲を取得できません"
-                                summary.trackCount == 0 && p.syncedAt == null && p.remoteTotal > 0 -> "${p.remoteTotal} 曲（未取得）"
-                                else -> "BPM 登録 ${summary.bpmCount}/${summary.trackCount} 曲"
-                            }
-                            Text(owner + status)
-                        },
-                        trailingContent = { Switch(checked = p.enabled, onCheckedChange = { vm.setEnabled(p.id, it) }) },
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(2),
+            modifier = Modifier.fillMaxSize().padding(padding),
+            contentPadding = PaddingValues(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    Text("あなたのプレイリスト", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                    if (vm.audioFeaturesAvailable == false) {
+                        Text(
+                            "このアプリでは Spotify Audio Features API が利用できないため、曲の BPM は手動登録または JSON インポートで管理します。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = PaceYellow,
+                        )
+                    }
+                    Text(
+                        "★ = 優先して選曲　✓ = 選曲の対象（タップで切替）",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    HorizontalDivider()
                 }
+            }
+            items(playlists, key = { it.playlist.id }) { card ->
+                PlaylistCard(
+                    card = card,
+                    onClick = { onOpenPlaylist(card.playlist.id) },
+                    onTogglePreferred = { vm.setPreferred(card.playlist.id, !card.playlist.preferred) },
+                    onToggleEnabled = { vm.setEnabled(card.playlist.id, !card.playlist.enabled) },
+                )
             }
         }
     }
+}
+
+/** プレイリストカード: 2×2 モザイクのカバー + 名前 + 曲数（Web 版 My Playlists と同じ見た目） */
+@Composable
+private fun PlaylistCard(
+    card: PlaylistCardModel,
+    onClick: () -> Unit,
+    onTogglePreferred: () -> Unit,
+    onToggleEnabled: () -> Unit,
+) {
+    val p = card.playlist
+    Card(
+        onClick = onClick,
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+        modifier = Modifier.alpha(if (p.enabled) 1f else 0.5f),
+    ) {
+        Column(Modifier.padding(12.dp)) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(1f)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant),
+            ) {
+                PlaylistCover(coverUrl = p.imageUrl, trackImages = card.trackImages)
+                // 優先（★）
+                CoverBadge(onClick = onTogglePreferred, modifier = Modifier.align(Alignment.TopStart)) {
+                    Icon(
+                        if (p.preferred) Icons.Filled.Star else Icons.Filled.StarBorder,
+                        contentDescription = "優先して選曲",
+                        tint = if (p.preferred) PaceYellow else Color.White,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+                // 選曲の対象（✓）
+                CoverBadge(onClick = onToggleEnabled, modifier = Modifier.align(Alignment.TopEnd)) {
+                    Icon(
+                        if (p.enabled) Icons.Filled.CheckCircle else Icons.Filled.RadioButtonUnchecked,
+                        contentDescription = "選曲の対象",
+                        tint = if (p.enabled) SpotifyGreen else Color.White,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Text(
+                p.name,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                "${card.displayTrackCount} tracks",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                when {
+                    !p.canReadItems -> "曲を取得できません"
+                    card.summary.trackCount == 0 -> "曲は未取得"
+                    else -> "BPM 登録 ${card.summary.bpmCount}/${card.summary.trackCount}"
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = if (card.summary.trackCount > 0 && card.summary.bpmCount == card.summary.trackCount) {
+                    SpotifyGreen
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+/**
+ * カバー画像。Spotify のプレイリスト画像（ユーザー作成なら 2×2 モザイク）を優先し、
+ * ない場合は曲のアルバムアートで 2×2 モザイクを作る。
+ */
+@Composable
+private fun PlaylistCover(coverUrl: String?, trackImages: List<String>) {
+    when {
+        coverUrl != null -> CoverImage(coverUrl, Modifier.fillMaxSize())
+        trackImages.size >= 4 -> Column(Modifier.fillMaxSize()) {
+            for (row in 0..1) {
+                Row(Modifier.weight(1f)) {
+                    for (col in 0..1) CoverImage(trackImages[row * 2 + col], Modifier.weight(1f).fillMaxHeight())
+                }
+            }
+        }
+        trackImages.isNotEmpty() -> CoverImage(trackImages.first(), Modifier.fillMaxSize())
+        else -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Icon(
+                Icons.Filled.LibraryMusic,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(48.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun CoverImage(url: String, modifier: Modifier) {
+    AsyncImage(model = url, contentDescription = null, contentScale = ContentScale.Crop, modifier = modifier)
+}
+
+@Composable
+private fun CoverBadge(onClick: () -> Unit, modifier: Modifier, content: @Composable () -> Unit) {
+    Box(
+        modifier
+            .padding(6.dp)
+            .size(32.dp)
+            .clip(CircleShape)
+            .background(Color.Black.copy(alpha = 0.45f))
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) { content() }
 }
 
 /** プレイリスト詳細: 楽曲一覧と BPM 編集 */
@@ -160,12 +312,18 @@ fun PlaylistDetailScreen(onBack: () -> Unit, vm: PlaylistDetailViewModel = hiltV
     val snackbar = remember { SnackbarHostState() }
     MessagesToSnackbar(vm.messages, snackbar)
     var editing by remember { mutableStateOf<TrackEntity?>(null) }
+    val progress by vm.detectProgress.collectAsStateWithLifecycle()
+    val failures by vm.detectFailures.collectAsStateWithLifecycle()
+    val missingBpm = tracks.count { it.bpm == null }
 
     val canFetch = !vm.isLocalOnly && (playlist?.canReadItems ?: false)
 
     Scaffold(
         topBar = {
             BackTopBar(playlist?.name ?: "プレイリスト", onBack) {
+                if (missingBpm > 0 && progress == null) {
+                    IconButton(onClick = vm::autoDetectBpm) { Icon(Icons.Filled.AutoAwesome, "BPM 自動計測") }
+                }
                 if (canFetch) {
                     IconButton(onClick = { vm.fetchTracks() }, enabled = !busy) {
                         Icon(Icons.Filled.CloudDownload, "Spotify から曲を取得")
@@ -177,6 +335,30 @@ fun PlaylistDetailScreen(onBack: () -> Unit, vm: PlaylistDetailViewModel = hiltV
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            progress?.let { p ->
+                DetectProgressCard(p, onCancel = vm::cancelAutoDetect)
+            } ?: run {
+                if (missingBpm > 0) {
+                    Card(
+                        onClick = vm::autoDetectBpm,
+                        colors = CardDefaults.cardColors(containerColor = SpotifyGreen.copy(alpha = 0.15f)),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                    ) {
+                        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Filled.AutoAwesome, null, tint = SpotifyGreen)
+                            Spacer(Modifier.size(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text("BPM 未登録の $missingBpm 曲を自動計測", style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    "Deezer の登録値、なければ 30 秒の試聴音声を解析して求めます。一度計測した曲は保存されます",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
             if (tracks.isEmpty() && !busy) {
                 Column(
                     Modifier.fillMaxWidth().padding(24.dp),
@@ -199,6 +381,7 @@ fun PlaylistDetailScreen(onBack: () -> Unit, vm: PlaylistDetailViewModel = hiltV
                     TrackRow(
                         track = track,
                         onClick = { editing = track },
+                        note = failures[track.id]?.let { "自動計測できませんでした: $it" },
                         trailing = if (vm.playlistId == MusicRepository.MANUAL_PLAYLIST_ID) {
                             { IconButton(onClick = { vm.remove(track.id) }) { Icon(Icons.Filled.Delete, "削除") } }
                         } else null,
@@ -217,6 +400,33 @@ fun PlaylistDetailScreen(onBack: () -> Unit, vm: PlaylistDetailViewModel = hiltV
             onDismiss = { editing = null },
             onSave = { bpm -> vm.setBpm(t.id, bpm); editing = null },
         )
+    }
+}
+
+@Composable
+private fun DetectProgressCard(p: BpmDetectProgress, onCancel: () -> Unit) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+    ) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "BPM を計測中… ${p.done + 1} / ${p.total}",
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = onCancel) { Text("中止") }
+            }
+            LinearProgressIndicator(progress = { p.done / p.total.toFloat() }, modifier = Modifier.fillMaxWidth())
+            Text(
+                (p.currentTrack ?: "") + "　成功 ${p.found} / 失敗 ${p.failed}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 
@@ -272,19 +482,35 @@ fun TrackSearchScreen(onBack: () -> Unit, vm: TrackSearchViewModel = hiltViewMod
 }
 
 @Composable
-private fun TrackRow(track: TrackEntity, onClick: () -> Unit, trailing: (@Composable () -> Unit)?) {
+private fun TrackRow(
+    track: TrackEntity,
+    onClick: () -> Unit,
+    trailing: (@Composable () -> Unit)?,
+    note: String? = null,
+) {
     ListItem(
         modifier = Modifier.clickable(onClick = onClick),
         colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background),
         headlineContent = { Text(track.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-        supportingContent = { Text(track.artist, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        supportingContent = {
+            Column {
+                Text(track.artist, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (note != null) Text(note, style = MaterialTheme.typography.labelSmall, color = PaceYellow)
+            }
+        },
         trailingContent = {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 AssistChip(
                     onClick = onClick,
                     label = {
                         Text(
-                            track.bpm?.let { "%.0f BPM".format(it) } ?: "BPM 未登録",
+                            track.bpm?.let { bpm ->
+                                "%.0f BPM".format(bpm) + when (track.bpmSource) {
+                                    BpmSource.ANALYZED -> "（解析）"
+                                    BpmSource.DEEZER -> "（Deezer）"
+                                    else -> ""
+                                }
+                            } ?: "BPM 未登録",
                             color = when (track.bpmSource) {
                                 null -> MaterialTheme.colorScheme.onSurfaceVariant
                                 BpmSource.AUDIO_FEATURES -> MaterialTheme.colorScheme.secondary

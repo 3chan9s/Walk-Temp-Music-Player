@@ -31,6 +31,9 @@ data class BpmUiState(
     val trackBpm: Float? = null,
     val remote: RemoteState = RemoteState.Disconnected,
 ) {
+    /** 再生ボタンを「一時停止」表示にするか */
+    val isPlaying: Boolean get() = session.running && !session.autoPaused && nowPlaying?.isPaused == false
+
     /** 表示・判定に使う現在 BPM */
     val currentBpm: Int? get() = if (session.manualMode) session.manualBpm else session.cadence
 
@@ -71,22 +74,35 @@ class BpmViewModel @Inject constructor(
     val messages = engine.messages
 
     /**
-     * セッション開始。ACTIVITY_RECOGNITION が許可されていればフォアグラウンドサービスで、
+     * 再生ボタン。停止中なら「音楽の再生 + 歩行テンポの計測」を同時に開始し、再生中なら両方止める。
+     * ACTIVITY_RECOGNITION が許可されていればフォアグラウンドサービスで（画面オフでも継続）、
      * 未許可なら画面表示中のみエンジンを直接動かす。
      */
-    fun start(canRunForegroundService: Boolean) {
+    fun onPlayPause(canRunForegroundService: Boolean) {
+        val s = engine.state.value
+        when {
+            !s.running -> start(canRunForegroundService)
+            s.autoPaused -> engine.resumeFromAutoPause()
+            else -> stop()
+        }
+    }
+
+    /** 次の曲。停止中なら再生ボタンと同じく開始する */
+    fun next(canRunForegroundService: Boolean) {
+        if (engine.state.value.running) engine.next() else start(canRunForegroundService)
+    }
+
+    private fun start(canRunForegroundService: Boolean) {
         if (canRunForegroundService) StepDetectionService.start(context) else engine.start()
     }
 
-    fun stop() {
+    private fun stop() {
         engine.stop()
         StepDetectionService.stop(context)
     }
 
-    fun next() = engine.next()
     fun previous() = engine.previous()
-    fun togglePlayPause() = engine.togglePlayPause()
-    fun toggleShuffle() = engine.toggleShuffle()
+    fun seekTo(positionMs: Long) = engine.seekTo(positionMs)
     fun setManualMode(enabled: Boolean) = engine.setManualMode(enabled)
     fun setManualBpm(bpm: Int) = engine.setManualBpm(bpm)
 }

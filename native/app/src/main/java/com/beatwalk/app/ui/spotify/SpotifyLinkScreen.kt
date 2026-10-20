@@ -1,6 +1,11 @@
 package com.beatwalk.app.ui.spotify
 
-import androidx.browser.customtabs.CustomTabsIntent
+import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.LocalActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -30,7 +35,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -48,15 +52,20 @@ import com.beatwalk.app.ui.common.BackTopBar
 import com.beatwalk.app.ui.common.toUserMessage
 import com.beatwalk.app.ui.theme.PaceRed
 import com.beatwalk.app.ui.theme.SpotifyGreen
+import com.spotify.sdk.android.auth.AuthorizationClient
+import com.spotify.sdk.android.auth.AuthorizationResponse
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import java.security.MessageDigest
 import javax.inject.Inject
 
 /** S-09 Spotify 連携: ログイン・スコープ承認・連携解除（F-05） */
 @HiltViewModel
 class SpotifyLinkViewModel @Inject constructor(
+    @ApplicationContext private val context: Context,
     private val auth: SpotifyAuthRepository,
     private val player: SpotifyPlayerController,
     private val api: SpotifyWebApi,
@@ -68,6 +77,23 @@ class SpotifyLinkViewModel @Inject constructor(
     val isConfigured = auth.isConfigured
     val isSpotifyInstalled get() = player.isSpotifyInstalled
 
+    /** このビルドの署名証明書 SHA1（Developer Dashboard の Android packages に登録する値） */
+    val signingSha1: String by lazy {
+        runCatching {
+            val pm = context.packageManager
+            @Suppress("DEPRECATION")
+            val signatures = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+                    .signingInfo?.apkContentsSigners
+            } else {
+                pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNATURES).signatures
+            }
+            val cert = signatures?.firstOrNull() ?: return@runCatching "不明"
+            MessageDigest.getInstance("SHA-1").digest(cert.toByteArray())
+                .joinToString(":") { "%02X".format(it) }
+        }.getOrDefault("不明")
+    }
+
     private val _profileName = MutableStateFlow<String?>(null)
     val profileName: StateFlow<String?> = _profileName
 
@@ -78,7 +104,15 @@ class SpotifyLinkViewModel @Inject constructor(
         }
     }
 
-    fun authorizeUri() = auth.buildAuthorizeUri()
+    fun authorizationRequest() = auth.buildAuthorizationRequest()
+
+    fun onAuthorizationResult(response: AuthorizationResponse) {
+        viewModelScope.launch {
+            auth.handleAuthorizationResponse(response)
+                .onSuccess { auth.reportError(null) }
+                .onFailure { auth.reportError(it.message ?: "Spotify ログインに失敗しました") }
+        }
+    }
 
     private suspend fun loadProfile() {
         runCatching { api.me() }
@@ -103,7 +137,11 @@ fun SpotifyLinkScreen(
     onContinue: () -> Unit,
     vm: SpotifyLinkViewModel = hiltViewModel(),
 ) {
-    val context = LocalContext.current
+    val activity = LocalActivity.current
+    // Spotify Auth Library のログイン画面（Spotify アプリ or ブラウザ）を起動し、結果を受け取る
+    val loginLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        vm.onAuthorizationResult(AuthorizationClient.getResponse(result.resultCode, result.data))
+    }
     val authState by vm.authState.collectAsStateWithLifecycle()
     val authError by vm.authError.collectAsStateWithLifecycle()
     val remoteState by vm.remoteState.collectAsStateWithLifecycle()
@@ -140,7 +178,7 @@ fun SpotifyLinkScreen(
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     StatusRow(
                         ok = loggedIn,
-                        title = "Spotify アカウント（Web API / PKCE）",
+                        title = "Spotify アカウント（Auth Library / PKCE）",
                         detail = when (val s = authState) {
                             AuthState.LoggedIn -> profileName?.let { "$it としてログイン中" } ?: "ログイン済み"
                             is AuthState.ReLoginRequired -> "再ログインが必要です: ${s.reason}"
@@ -168,9 +206,22 @@ fun SpotifyLinkScreen(
             if (!loggedIn) {
                 Button(
                     enabled = vm.isConfigured,
-                    onClick = { CustomTabsIntent.Builder().build().launchUrl(context, vm.authorizeUri()) },
+                    onClick = {
+                        activity?.let {
+                            loginLauncher.launch(AuthorizationClient.createLoginActivityIntent(it, vm.authorizationRequest()))
+                        }
+                    },
                     modifier = Modifier.fillMaxWidth(),
                 ) { Text("Spotify でログイン") }
+                Text(
+                    if (vm.isSpotifyInstalled) {
+                        "この端末の Spotify アプリでログインします（メールアドレスの入力は不要です）"
+                    } else {
+                        "Spotify アプリが見つからないためブラウザでログインします。うまく進まない場合は Spotify アプリをインストールしてください"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             } else {
                 if (remoteState !is RemoteState.Connected) {
                     OutlinedButton(onClick = vm::connectRemote, modifier = Modifier.fillMaxWidth()) {
@@ -195,7 +246,7 @@ fun SpotifyLinkScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(
-                "Redirect URI: ${BuildConfig.SPOTIFY_REDIRECT_URI}\nパッケージ名: ${BuildConfig.APPLICATION_ID}",
+                "Redirect URI: ${BuildConfig.SPOTIFY_REDIRECT_URI}\nパッケージ名: ${BuildConfig.APPLICATION_ID}\nSHA1: ${vm.signingSha1}",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

@@ -14,10 +14,12 @@ class TrackSelectorTest {
         TrackCandidate(id, "spotify:track:$id", bpm, preferred)
 
     @Test
-    fun `picks track with smallest bpm difference`() {
-        val r = selector.select(118.0, listOf(c("a", 110f), c("b", 121f), c("c", 117f)), emptyList())!!
-        assertEquals("c", r.track.id)
-        assertTrue(r.inRange)
+    fun `picks randomly among tracks within plus minus 5`() {
+        val candidates = listOf(c("a", 110f), c("b", 121f), c("c", 117f), c("d", 140f))
+        val picked = (1..50).map { selector.select(118.0, candidates, emptyList())!! }
+        assertTrue(picked.all { it.inRange && it.track.id in setOf("b", "c") })
+        // ランダムなのでレンジ内の両方が選ばれる
+        assertEquals(setOf("b", "c"), picked.map { it.track.id }.toSet())
     }
 
     @Test
@@ -59,10 +61,10 @@ class TrackSelectorTest {
     }
 
     @Test
-    fun `shuffle picks only from in range tracks`() {
+    fun `never picks out of range tracks when in range ones exist`() {
         val candidates = listOf(c("a", 116f), c("b", 120f), c("c", 150f))
         repeat(20) {
-            val r = selector.select(118.0, candidates, emptyList(), shuffle = true)!!
+            val r = selector.select(118.0, candidates, emptyList())!!
             assertTrue(r.track.id in setOf("a", "b"))
         }
     }

@@ -13,9 +13,17 @@ import androidx.room.Query
 import androidx.room.RoomDatabase
 import androidx.room.Transaction
 import androidx.room.Upsert
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
-enum class BpmSource { AUDIO_FEATURES, MANUAL, IMPORT }
+enum class BpmSource {
+    AUDIO_FEATURES, MANUAL, IMPORT,
+    /** Deezer に登録されている BPM */
+    DEEZER,
+    /** 試聴音声をスマホで解析して計測した BPM */
+    ANALYZED,
+}
 
 @Entity(tableName = "tracks")
 data class TrackEntity(
@@ -29,6 +37,8 @@ data class TrackEntity(
     val bpm: Float? = null,
     val bpmSource: BpmSource? = null,
     val updatedAt: Long = System.currentTimeMillis(),
+    /** 国際標準レコーディングコード。Deezer で同一楽曲を特定するのに使う */
+    val isrc: String? = null,
 )
 
 @Entity(tableName = "playlists")
@@ -73,6 +83,8 @@ data class PlaylistSummary(
     val bpmCount: Int,
 )
 
+data class PlaylistImageRow(val playlistId: String, val imageUrl: String)
+
 data class CandidateRow(
     val id: String,
     val uri: String,
@@ -94,6 +106,18 @@ interface MusicDao {
         """
     )
     fun observePlaylistSummaries(): Flow<List<PlaylistSummary>>
+
+    /** プレイリストごとの楽曲アルバムアート（並び順）。グリッドのモザイク表示用 */
+    @Query(
+        """
+        SELECT pt.playlistId AS playlistId, t.imageUrl AS imageUrl
+        FROM playlist_tracks pt
+        JOIN tracks t ON t.id = pt.trackId
+        WHERE t.imageUrl IS NOT NULL
+        ORDER BY pt.playlistId, pt.position
+        """
+    )
+    fun observePlaylistTrackImages(): Flow<List<PlaylistImageRow>>
 
     @Query("SELECT * FROM playlists WHERE id = :id")
     fun observePlaylist(id: String): Flow<PlaylistEntity?>
@@ -123,11 +147,24 @@ interface MusicDao {
     )
     suspend fun selectionCandidates(): List<CandidateRow>
 
+    @Query(
+        """
+        SELECT t.* FROM tracks t
+        JOIN playlist_tracks pt ON pt.trackId = t.id
+        WHERE pt.playlistId = :playlistId AND t.bpm IS NULL
+        ORDER BY pt.position
+        """
+    )
+    suspend fun tracksWithoutBpm(playlistId: String): List<TrackEntity>
+
     @Query("SELECT * FROM tracks WHERE id = :id")
     suspend fun getTrack(id: String): TrackEntity?
 
     @Query("SELECT * FROM tracks WHERE uri = :uri LIMIT 1")
     fun observeTrackByUri(uri: String): Flow<TrackEntity?>
+
+    @Query("UPDATE tracks SET isrc = :isrc WHERE id = :id")
+    suspend fun setIsrc(id: String, isrc: String)
 
     @Query("SELECT * FROM tracks WHERE bpm IS NOT NULL")
     suspend fun tracksWithBpm(): List<TrackEntity>
@@ -167,19 +204,22 @@ interface MusicDao {
     @Query(
         """
         UPDATE tracks SET uri = :uri, name = :name, artist = :artist, album = :album,
-            imageUrl = :imageUrl, durationMs = :durationMs
+            imageUrl = :imageUrl, durationMs = :durationMs, isrc = COALESCE(:isrc, isrc)
         WHERE id = :id
         """
     )
     suspend fun updateTrackMeta(
         id: String, uri: String, name: String, artist: String, album: String?, imageUrl: String?, durationMs: Long?,
+        isrc: String?,
     )
 
     /** 既存の BPM を保持したまま楽曲メタデータを登録/更新する */
     @Transaction
     suspend fun upsertTrackKeepingBpm(track: TrackEntity) {
         if (insertTrackIfAbsent(track) == -1L) {
-            updateTrackMeta(track.id, track.uri, track.name, track.artist, track.album, track.imageUrl, track.durationMs)
+            updateTrackMeta(
+                track.id, track.uri, track.name, track.artist, track.album, track.imageUrl, track.durationMs, track.isrc,
+            )
         }
     }
 
@@ -214,9 +254,18 @@ interface MusicDao {
 
 @Database(
     entities = [TrackEntity::class, PlaylistEntity::class, PlaylistTrackCrossRef::class, PlayHistoryEntity::class],
-    version = 1,
+    version = 2,
     exportSchema = true,
 )
 abstract class BeatWalkDatabase : RoomDatabase() {
     abstract fun musicDao(): MusicDao
+
+    companion object {
+        /** v2: tracks.isrc を追加 */
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE tracks ADD COLUMN isrc TEXT")
+            }
+        }
+    }
 }

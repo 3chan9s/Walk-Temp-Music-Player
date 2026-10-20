@@ -72,7 +72,8 @@ dependencies {
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.lifecycle.service)
     implementation(libs.androidx.navigation.compose)
-    implementation(libs.androidx.browser)
+    // Spotify Auth Library（Spotify アプリ経由ログイン / PKCE）
+    implementation(libs.spotify.auth)
 
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)
@@ -93,6 +94,8 @@ dependencies {
     implementation(libs.retrofit.kotlinx.serialization)
     implementation(libs.okhttp)
     implementation(libs.okhttp.logging)
+    implementation(libs.coil.compose)
+    implementation(libs.coil.network.okhttp)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.coroutines.android)
 

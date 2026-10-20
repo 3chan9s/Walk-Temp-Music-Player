@@ -39,6 +39,10 @@ interface SpotifyWebApi {
         @Query("offset") offset: Int = 0,
     ): PagingDto<SavedTrackDto>
 
+    /** ISRC 取得用（バッチ取得 /v1/tracks は Dev Mode で廃止） */
+    @GET("v1/tracks/{id}")
+    suspend fun track(@Path("id") trackId: String): TrackDto
+
     @GET("v1/search")
     suspend fun search(
         @Query("q") query: String,
@@ -108,6 +112,9 @@ data class SearchDto(val tracks: PagingDto<TrackDto>? = null)
 data class ArtistDto(val name: String)
 
 @Serializable
+data class ExternalIdsDto(val isrc: String? = null)
+
+@Serializable
 data class AlbumDto(val name: String? = null, val images: List<ImageDto>? = null)
 
 @Serializable
@@ -120,6 +127,7 @@ data class TrackDto(
     @SerialName("is_local") val isLocal: Boolean = false,
     val artists: List<ArtistDto> = emptyList(),
     val album: AlbumDto? = null,
+    @SerialName("external_ids") val externalIds: ExternalIdsDto? = null,
 ) {
     val isPlayableTrack: Boolean
         get() = !isLocal && id != null && uri?.startsWith("spotify:track:") == true && (type == null || type == "track")

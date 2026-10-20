@@ -29,14 +29,19 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+        </activity>
 
-            <!-- Spotify OAuth PKCE コールバック: beatwalk://callback -->
+        <!-- Spotify Auth Library のブラウザ認証コールバック: beatwalk://callback（auth 5.0.0 以降はアプリ側で宣言が必要） -->
+        <activity
+            android:name="com.spotify.sdk.android.auth.browser.RedirectUriReceiverActivity"
+            android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data
                     android:host="${redirectHost}"
+                    android:pathPattern=".*"
                     android:scheme="${redirectScheme}" />
             </intent-filter>
         </activity>

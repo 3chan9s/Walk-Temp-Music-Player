@@ -1,9 +1,10 @@
 package com.beatwalk.app.data.auth
 
 import android.content.Context
-import android.net.Uri
 import com.beatwalk.app.BuildConfig
 import com.beatwalk.app.di.PlainHttpClient
+import com.spotify.sdk.android.auth.AuthorizationRequest
+import com.spotify.sdk.android.auth.AuthorizationResponse
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -19,6 +20,7 @@ import okhttp3.FormBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.IOException
+import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -33,8 +35,13 @@ sealed interface AuthState {
 class SpotifyAuthException(message: String) : Exception(message)
 
 /**
- * OAuth 2.0 Authorization Code + PKCE フロー。仕様書 §5.1
- * クライアントシークレットは使わず、トークンは [TokenStore] に暗号化保存する。
+ * Spotify 認証。仕様書 §5.1
+ *
+ * ログインは Spotify Auth Library（Spotify Android SDK）に任せる。
+ * - Spotify アプリがインストール済み: Spotify アプリ内で認可（メールアドレス入力不要）
+ * - 未インストール: ブラウザで accounts.spotify.com にフォールバック
+ * どちらも PKCE で行われ、コード → トークン交換までライブラリが実施する。
+ * トークンは [TokenStore] に暗号化保存し、リフレッシュはこのクラスで行う。
  */
 @Singleton
 class SpotifyAuthRepository @Inject constructor(
@@ -67,48 +74,62 @@ class SpotifyAuthRepository @Inject constructor(
         _state.value = if (cached != null) AuthState.LoggedIn else AuthState.LoggedOut
     }
 
-    /** ステップ1-2: PKCE を生成し、accounts.spotify.com/authorize の URL を返す */
-    fun buildAuthorizeUri(): Uri {
-        val verifier = Pkce.generateVerifier()
-        val stateParam = Pkce.generateState()
-        pendingPrefs.edit().putString(KEY_VERIFIER, verifier).putString(KEY_STATE, stateParam).apply()
-        return Uri.parse(AUTHORIZE_URL).buildUpon()
-            .appendQueryParameter("client_id", BuildConfig.SPOTIFY_CLIENT_ID)
-            .appendQueryParameter("response_type", "code")
-            .appendQueryParameter("redirect_uri", BuildConfig.SPOTIFY_REDIRECT_URI)
-            .appendQueryParameter("code_challenge_method", "S256")
-            .appendQueryParameter("code_challenge", Pkce.challenge(verifier))
-            .appendQueryParameter("state", stateParam)
-            .appendQueryParameter("scope", SCOPES.joinToString(" "))
+    /** ステップ1-2: Spotify Auth Library に渡す認可リクエスト（TOKEN 指定で PKCE はライブラリが自動付与） */
+    fun buildAuthorizationRequest(): AuthorizationRequest {
+        val stateParam = UUID.randomUUID().toString()
+        pendingPrefs.edit().putString(KEY_STATE, stateParam).apply()
+        return AuthorizationRequest.Builder(
+            BuildConfig.SPOTIFY_CLIENT_ID,
+            AuthorizationResponse.Type.TOKEN,
+            BuildConfig.SPOTIFY_REDIRECT_URI,
+        )
+            .setState(stateParam)
+            .setScopes(SCOPES.toTypedArray())
             .build()
     }
 
-    fun isRedirect(uri: Uri?): Boolean =
-        uri != null && uri.toString().startsWith(BuildConfig.SPOTIFY_REDIRECT_URI)
-
-    /** ステップ3-4: beatwalk://callback を受け取り、code をトークンに交換する */
-    suspend fun handleRedirect(uri: Uri): Result<Unit> = withContext(Dispatchers.IO) {
-        runCatching {
-            uri.getQueryParameter("error")?.let { throw SpotifyAuthException("認可が拒否されました: $it") }
-            val code = uri.getQueryParameter("code") ?: throw SpotifyAuthException("認可コードがありません")
-            val expectedState = pendingPrefs.getString(KEY_STATE, null)
-            if (expectedState == null || expectedState != uri.getQueryParameter("state")) {
-                throw SpotifyAuthException("state が一致しません。もう一度ログインしてください")
+    /** ステップ3-4: Spotify Auth Library の結果を受け取り、トークンを保存する */
+    suspend fun handleAuthorizationResponse(response: AuthorizationResponse): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                when (response.type) {
+                    AuthorizationResponse.Type.TOKEN -> Unit
+                    AuthorizationResponse.Type.ERROR -> throw SpotifyAuthException(describeError(response.error))
+                    AuthorizationResponse.Type.CANCELLED, AuthorizationResponse.Type.EMPTY ->
+                        throw SpotifyAuthException("ログインがキャンセルされました")
+                    else -> throw SpotifyAuthException("Spotify から予期しない応答がありました (${response.type})")
+                }
+                val expectedState = pendingPrefs.getString(KEY_STATE, null)
+                if (response.state != null && expectedState != null && response.state != expectedState) {
+                    throw SpotifyAuthException("state が一致しません。もう一度ログインしてください")
+                }
+                val accessToken = response.accessToken ?: throw SpotifyAuthException("アクセストークンがありません")
+                pendingPrefs.edit().clear().apply()
+                persist(
+                    SpotifyTokens(
+                        accessToken = accessToken,
+                        // 古い Spotify アプリ経由では refresh_token が返らない（期限切れ時は再ログイン誘導）
+                        refreshToken = response.refreshToken,
+                        expiresAt = System.currentTimeMillis() + (response.expiresIn.takeIf { it > 0 } ?: 3600) * 1000L,
+                        scope = SCOPES.joinToString(" "),
+                    )
+                )
+                _state.value = AuthState.LoggedIn
             }
-            val verifier = pendingPrefs.getString(KEY_VERIFIER, null)
-                ?: throw SpotifyAuthException("code_verifier が見つかりません")
-            val body = FormBody.Builder()
-                .add("grant_type", "authorization_code")
-                .add("code", code)
-                .add("redirect_uri", BuildConfig.SPOTIFY_REDIRECT_URI)
-                .add("client_id", BuildConfig.SPOTIFY_CLIENT_ID)
-                .add("code_verifier", verifier)
-                .build()
-            val tokens = requestToken(body, previousRefreshToken = null)
-            pendingPrefs.edit().clear().apply()
-            persist(tokens)
-            _state.value = AuthState.LoggedIn
         }
+
+    /** Spotify アプリ / accounts.spotify.com が返すエラーコードを、対処方法つきのメッセージにする */
+    private fun describeError(error: String?): String = when (error) {
+        "AUTHENTICATION_SERVICE_UNAVAILABLE", "INVALID_CLIENT", "invalid_client" ->
+            "Spotify ログインに失敗しました（$error）。\n" +
+                "Spotify Developer Dashboard のアプリ設定で、次を確認してください。\n" +
+                "・APIs used で「Android」にチェック\n" +
+                "・Android packages にパッケージ名 ${BuildConfig.APPLICATION_ID} と、このビルドの SHA1 を登録\n" +
+                "・Redirect URIs に ${BuildConfig.SPOTIFY_REDIRECT_URI} を登録\n" +
+                "・User Management にログインするアカウントを追加（自分以外の場合）\n" +
+                "保存後、反映まで数分かかることがあります。"
+        "access_denied" -> "Spotify での許可がキャンセルされました"
+        else -> "Spotify ログインに失敗しました: $error"
     }
 
     /** ステップ5: 有効期限の 60 秒前を過ぎていれば自動リフレッシュしてからアクセストークンを返す */
@@ -128,7 +149,7 @@ class SpotifyAuthRepository @Inject constructor(
             System.currentTimeMillis() < current.expiresAt - REFRESH_MARGIN_MS
         ) return current.accessToken
         val refreshToken = current.refreshToken ?: run {
-            requireReLogin("リフレッシュトークンがありません")
+            requireReLogin("ログインの有効期限が切れました")
             return null
         }
         withContext(Dispatchers.IO) {
@@ -195,9 +216,7 @@ class SpotifyAuthRepository @Inject constructor(
     )
 
     companion object {
-        private const val AUTHORIZE_URL = "https://accounts.spotify.com/authorize"
         private const val TOKEN_URL = "https://accounts.spotify.com/api/token"
-        private const val KEY_VERIFIER = "verifier"
         private const val KEY_STATE = "state"
         private const val REFRESH_MARGIN_MS = 60_000L
 

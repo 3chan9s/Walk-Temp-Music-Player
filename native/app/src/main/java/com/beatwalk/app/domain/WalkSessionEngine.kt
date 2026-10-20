@@ -1,5 +1,6 @@
 package com.beatwalk.app.domain
 
+import android.content.Context
 import android.os.SystemClock
 import com.beatwalk.app.data.repository.MusicRepository
 import com.beatwalk.app.data.sensor.SensorRepository
@@ -7,6 +8,7 @@ import com.beatwalk.app.data.sensor.SensorUnavailableException
 import com.beatwalk.app.data.spotify.NowPlaying
 import com.beatwalk.app.data.spotify.SpotifyPlayerController
 import com.beatwalk.app.di.ApplicationScope
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -20,6 +22,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -41,12 +44,13 @@ data class WalkSessionState(
     /** センサー利用不可時などの BPM 手動入力モード（仕様書 §9） */
     val manualMode: Boolean = false,
     val manualBpm: Int = 110,
-    val shuffle: Boolean = false,
     /** 直近の選曲に使った BPM（±7 判定の基準） */
     val selectionBpm: Double? = null,
     val lastSelectionInRange: Boolean = true,
     /** 静止判定で自動一時停止中 */
     val autoPaused: Boolean = false,
+    /** 歩行テンポ計測前の仮テンポ（前回の歩行テンポ）で選んだ曲を再生中 */
+    val provisional: Boolean = false,
     val sensorError: String? = null,
     val startedAtMs: Long? = null,
 )
@@ -64,6 +68,7 @@ data class WalkSessionState(
  */
 @Singleton
 class WalkSessionEngine @Inject constructor(
+    @ApplicationContext context: Context,
     private val sensors: SensorRepository,
     private val music: MusicRepository,
     private val player: SpotifyPlayerController,
@@ -78,6 +83,7 @@ class WalkSessionEngine @Inject constructor(
     private val estimator = CadenceEstimator()
     private val selector = TrackSelector()
     private val decisionMutex = Mutex()
+    private val prefs = context.getSharedPreferences("walk_session", Context.MODE_PRIVATE)
 
     private var sensorJob: Job? = null
     private var tickJob: Job? = null
@@ -87,21 +93,37 @@ class WalkSessionEngine @Inject constructor(
     private var currentTrackUri: String? = null
     private val queuedUris = ArrayDeque<String>()
     private var queuedForCurrentTrack = false
-    private var userPaused = false
+    /** このセッションで歩行を検出したか。検出前（立ち止まって再生した直後）は静止による一時停止をしない */
+    private var hasWalked = false
+    /** 仮テンポで選曲した直後か。実テンポが測れたら必要に応じて即座に曲を切り替える */
+    private var provisionalSelection = false
+    /** セッションをまたいで歩数を積算するための基準値 */
+    private var baseSteps = 0
 
+    /** 前回のセッションで測った歩行テンポ（初回は [DEFAULT_START_BPM]） */
+    private var lastCadence: Double
+        get() = prefs.getFloat(KEY_LAST_CADENCE, DEFAULT_START_BPM).toDouble()
+        set(value) = prefs.edit().putFloat(KEY_LAST_CADENCE, value.toFloat()).apply()
+
+    /**
+     * 再生ボタンで呼ばれる。音楽の再生と歩行テンポの計測を同時に始める。
+     * 最初の曲は前回の歩行テンポで選び、実際のテンポが測れたら合う曲へ切り替える。
+     */
     fun start() {
         if (_state.value.running) return
         estimator.reset()
         currentTrackUri = null
         queuedUris.clear()
         queuedForCurrentTrack = false
-        userPaused = false
+        hasWalked = false
+        provisionalSelection = false
+        baseSteps = _state.value.steps
         _state.update {
             WalkSessionState(
                 running = true,
+                steps = it.steps,
                 manualMode = it.manualMode || !sensors.isAvailable,
                 manualBpm = it.manualBpm,
-                shuffle = it.shuffle,
                 sensorError = if (sensors.isAvailable) null else "加速度センサーが利用できません",
                 startedAtMs = System.currentTimeMillis(),
             )
@@ -116,8 +138,36 @@ class WalkSessionEngine @Inject constructor(
         playerJob = scope.launch {
             player.nowPlaying.filterNotNull().distinctUntilChangedBy { it.uri }.collect { onTrackChanged(it) }
         }
-        // 手動モードは歩行検出を待たずに再生開始
-        if (_state.value.manualMode) scope.launch { evaluate() }
+        // 歩行テンポの計測を待たずにすぐ再生する
+        scope.launch {
+            decisionMutex.withLock {
+                val manual = _state.value.manualMode
+                if (resumePausedTrack(manual)) return@withLock
+                val bpm = if (manual) _state.value.manualBpm.toDouble() else lastCadence
+                val ok = selectAndPlay(bpm, immediate = true)
+                provisionalSelection = ok && !manual
+                _state.update { it.copy(provisional = provisionalSelection) }
+            }
+        }
+    }
+
+    /**
+     * Spotify に一時停止中の曲（音楽トラック）があれば、選曲し直さずに続きから再生する。
+     * その曲は最後まで流し、歩行テンポに合わない場合は通常どおり次の曲をテンポに合わせる。
+     */
+    private suspend fun resumePausedTrack(manual: Boolean): Boolean {
+        val paused = runCatching { player.fetchNowPlaying() }.getOrNull()
+            ?.takeIf { it.isPaused && it.uri.startsWith("spotify:track:") }
+            ?: return false
+        if (!safely { player.resume() }) return false
+        currentTrackUri = paused.uri
+        queuedUris.clear()
+        queuedForCurrentTrack = false
+        // 登録済みならその曲の BPM、未登録なら仮テンポを ±7 判定の基準にする
+        val trackBpm = music.observeTrackByUri(paused.uri).first()?.bpm?.toDouble()
+        val base = trackBpm ?: if (manual) _state.value.manualBpm.toDouble() else lastCadence
+        _state.update { it.copy(selectionBpm = base, provisional = false, lastSelectionInRange = true) }
+        return true
     }
 
     fun stop() {
@@ -128,7 +178,8 @@ class WalkSessionEngine @Inject constructor(
         sensorJob = null
         tickJob = null
         playerJob = null
-        _state.update { it.copy(running = false, walking = false, autoPaused = false) }
+        provisionalSelection = false
+        _state.update { it.copy(running = false, walking = false, autoPaused = false, provisional = false) }
         if (currentTrackUri != null) scope.launch { runCatching { player.pause() } }
     }
 
@@ -145,12 +196,14 @@ class WalkSessionEngine @Inject constructor(
                     val bpm = estimator.onStep(stepMs)
                     _state.update {
                         it.copy(
-                            steps = estimator.totalSteps,
+                            steps = baseSteps + estimator.totalSteps,
                             stepPulse = it.stepPulse + 1,
                             cadence = bpm?.roundToInt() ?: it.cadence,
                             walking = true,
                         )
                     }
+                    // 仮テンポで再生中なら、実テンポが出た時点ですぐ判定する（2 秒の定期判定を待たない）
+                    if (provisionalSelection && bpm != null) scope.launch { evaluate() }
                 }
         }
     }
@@ -168,7 +221,7 @@ class WalkSessionEngine @Inject constructor(
             if (current == null) {
                 // 静止判定: 2 秒間ピーク未検出 → 一時停止
                 _state.update { it.copy(walking = false, cadence = null) }
-                if (currentTrackUri != null && !s.autoPaused && !userPaused &&
+                if (hasWalked && currentTrackUri != null && !s.autoPaused &&
                     player.nowPlaying.value?.isPaused == false
                 ) {
                     safely { player.pause() }
@@ -176,7 +229,25 @@ class WalkSessionEngine @Inject constructor(
                 }
                 return@withLock
             }
+            hasWalked = true
+            // 端末を手で動かしただけの誤検出を次回の仮テンポにしないよう、安定して歩いたときだけ記録する
+            if (estimator.totalSteps >= MIN_STEPS_TO_REMEMBER &&
+                current in CadenceEstimator.MIN_BPM.toDouble()..CadenceEstimator.MAX_BPM.toDouble()
+            ) {
+                lastCadence = current
+            }
             current
+        }
+
+        // 仮テンポの曲が実際の歩行テンポから ±5 BPM 以上ずれていれば、キューを待たず即座に切り替える
+        if (provisionalSelection) {
+            provisionalSelection = false
+            _state.update { it.copy(provisional = false) }
+            val selected = s.selectionBpm
+            if (selected == null || kotlin.math.abs(bpm - selected) > TrackSelector.SEARCH_RANGE) {
+                selectAndPlay(bpm, immediate = true)
+                return@withLock
+            }
         }
 
         if (s.autoPaused) {
@@ -197,7 +268,7 @@ class WalkSessionEngine @Inject constructor(
     /** 選曲して即時再生（immediate）またはキュー追加 */
     private suspend fun selectAndPlay(bpm: Double, immediate: Boolean): Boolean {
         val candidates = music.candidates()
-        val selection = selector.select(bpm, candidates, music.recentTrackIds(), _state.value.shuffle)
+        val selection = selector.select(bpm, candidates, music.recentTrackIds())
         if (selection == null) {
             _messages.tryEmit("BPM 登録済みの曲がありません。プレイリスト管理で曲と BPM を登録してください")
             // 次回 tick で同じメッセージを連発しないよう基準 BPM だけ更新
@@ -212,7 +283,6 @@ class WalkSessionEngine @Inject constructor(
             currentTrackUri = uri
             queuedUris.clear()
             queuedForCurrentTrack = false
-            userPaused = false
         } else {
             queuedUris.addLast(uri)
             queuedForCurrentTrack = true
@@ -236,33 +306,23 @@ class WalkSessionEngine @Inject constructor(
             if (queuedUris.isNotEmpty()) {
                 safely { player.skipNext() }
             } else {
-                selectAndPlay(currentBpm() ?: _state.value.manualBpm.toDouble(), immediate = true)
+                selectAndPlay(currentBpm() ?: lastCadence, immediate = true)
             }
         }
     }
 
     fun previous() = scope.launch { safely { player.skipPrevious() } }
 
-    fun togglePlayPause() = scope.launch {
+    /** 再生バーでの巻き戻し・早送り */
+    fun seekTo(positionMs: Long) = scope.launch { safely { player.seekTo(positionMs.coerceAtLeast(0)) } }
+
+    /** 静止による自動一時停止中に再生ボタンが押されたら再開する（再び歩き出すまで自動停止しない） */
+    fun resumeFromAutoPause() = scope.launch {
         decisionMutex.withLock {
-            val np = player.nowPlaying.value
-            if (np == null || currentTrackUri == null) {
-                selectAndPlay(currentBpm() ?: _state.value.manualBpm.toDouble(), immediate = true)
-            } else if (np.isPaused) {
-                userPaused = false
-                safely { player.resume() }
-            } else {
-                userPaused = true
-                safely { player.pause() }
-            }
+            hasWalked = false
+            safely { player.resume() }
             _state.update { it.copy(autoPaused = false) }
         }
-    }
-
-    fun toggleShuffle() {
-        val enabled = !_state.value.shuffle
-        _state.update { it.copy(shuffle = enabled) }
-        scope.launch { safely { player.setShuffle(enabled) } }
     }
 
     fun setManualMode(enabled: Boolean) {
@@ -306,5 +366,10 @@ class WalkSessionEngine @Inject constructor(
         const val EVALUATE_INTERVAL_MS = 2_000L
         /** 曲終盤のこの時間内に入ったら次曲をキューイング */
         const val QUEUE_BEFORE_END_MS = 15_000L
+        /** 初回（前回テンポが未記録）の仮テンポ。一般的な歩行ピッチ */
+        const val DEFAULT_START_BPM = 110f
+        const val KEY_LAST_CADENCE = "last_cadence_v2"
+        /** この歩数以上続けて歩いたときだけ歩行テンポを記録する */
+        const val MIN_STEPS_TO_REMEMBER = 10
     }
 }
