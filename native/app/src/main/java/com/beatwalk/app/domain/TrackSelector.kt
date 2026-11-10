@@ -20,7 +20,7 @@ data class TrackSelection(
 )
 
 /**
- * 検出 BPM に最も近い曲を選ぶ。仕様書 §4.1.2
+ * 歩行テンポに合う曲を選ぶ。仕様書 §4.1.2
  *
  * - 検索レンジは検出 BPM ±5。レンジ内の曲からランダムに選ぶ（同じ曲ばかりにならないように）
  * - 優先プレイリストの曲を先に検索
@@ -52,11 +52,6 @@ class TrackSelector(private val random: Random = Random.Default) {
 
     companion object {
         const val SEARCH_RANGE = 5.0
-        const val REQUEUE_THRESHOLD = 7.0
         const val HISTORY_SIZE = 10
-
-        /** BPM 変化が ±7 以上のときだけ次曲をキューイングする */
-        fun shouldRequeue(selectionBpm: Double?, currentBpm: Double): Boolean =
-            selectionBpm == null || abs(currentBpm - selectionBpm) >= REQUEUE_THRESHOLD
     }
 }

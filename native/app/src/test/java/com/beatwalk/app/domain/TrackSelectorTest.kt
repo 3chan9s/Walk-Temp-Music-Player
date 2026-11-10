@@ -73,12 +73,4 @@ class TrackSelectorTest {
     fun `no candidates returns null`() {
         assertNull(selector.select(118.0, emptyList(), emptyList()))
     }
-
-    @Test
-    fun `requeue only when bpm changes by 7 or more`() {
-        assertTrue(TrackSelector.shouldRequeue(null, 110.0))
-        assertFalse(TrackSelector.shouldRequeue(110.0, 116.9))
-        assertTrue(TrackSelector.shouldRequeue(110.0, 117.0))
-        assertTrue(TrackSelector.shouldRequeue(110.0, 103.0))
-    }
 }

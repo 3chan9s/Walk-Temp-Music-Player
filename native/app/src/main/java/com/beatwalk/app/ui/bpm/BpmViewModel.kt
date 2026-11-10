@@ -101,6 +101,9 @@ class BpmViewModel @Inject constructor(
         StepDetectionService.stop(context)
     }
 
+    /** BPM 連動画面の表示状態。表示中は再生前から歩行テンポを計測する */
+    fun setScreenVisible(visible: Boolean) = engine.setScreenVisible(visible)
+
     fun previous() = engine.previous()
     fun seekTo(positionMs: Long) = engine.seekTo(positionMs)
     fun setManualMode(enabled: Boolean) = engine.setManualMode(enabled)

@@ -76,6 +76,10 @@ import com.beatwalk.app.ui.theme.PaceYellow
 import com.beatwalk.app.ui.theme.SpotifyGreen
 import kotlinx.coroutines.launch
 import kotlin.math.abs
+import androidx.compose.runtime.DisposableEffect
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.mutableLongStateOf
 import com.beatwalk.app.data.spotify.NowPlaying
@@ -97,6 +101,23 @@ fun BpmScreen(
     var shownSensorError by rememberSaveable { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) { vm.messages.collect { snackbar.showSnackbar(it) } }
+
+    // 画面が見えている間は再生前でも歩行テンポを計測する（再生ボタンを押した瞬間のテンポで選曲するため）
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> vm.setScreenVisible(true)
+                Lifecycle.Event.ON_STOP -> vm.setScreenVisible(false)
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            vm.setScreenVisible(false)
+        }
+    }
 
     fun hasActivityPermission() = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||
         ContextCompat.checkSelfPermission(context, Manifest.permission.ACTIVITY_RECOGNITION) == PackageManager.PERMISSION_GRANTED
@@ -141,7 +162,7 @@ fun BpmScreen(
                 )
             }
 
-            PulseBpm(bpm = ui.currentBpm, pulse = s.stepPulse, active = s.running && (s.walking || s.manualMode))
+            PulseBpm(bpm = ui.currentBpm, pulse = s.stepPulse, active = s.walking || (s.running && s.manualMode))
 
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                 Stat("歩数", "${s.steps}")
@@ -160,7 +181,9 @@ fun BpmScreen(
             }
             Text(
                 when {
-                    !s.running -> "再生ボタンを押すと音楽が流れ、歩くテンポに合わせて曲が変わります"
+                    !s.running && s.walking && s.cadence != null ->
+                        "今の歩くテンポは ${s.cadence} BPM。再生ボタンを押すと、このテンポに合う曲が流れます"
+                    !s.running -> "歩きながら再生ボタンを押すと、その時のテンポに合う曲が流れます"
                     s.manualMode -> "手動 BPM モード"
                     s.autoPaused -> "立ち止まったため一時停止しています（歩き出すと再開）"
                     s.provisional -> "仮のテンポ（${s.selectionBpm?.roundToInt() ?: "--"} BPM）で再生中。歩き始めるとテンポに合う曲に切り替わります"
