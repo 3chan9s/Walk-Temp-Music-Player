@@ -81,12 +81,19 @@ fun CalibrationScreen(onBack: () -> Unit, vm: CalibrationViewModel = hiltViewMod
     val latest by vm.latest.collectAsStateWithLifecycle()
 
     // 計測中に戻るときはメトロノームを止めて準備画面へ
-    BackHandler(enabled = ui.step != CalibrationStep.INTRO) { vm.restart() }
+    val goBack = {
+        when {
+            ui.step == CalibrationStep.RUN && !ui.choosingPace -> vm.backToPaces()
+            ui.step == CalibrationStep.RESULT && !ui.saved -> vm.measureMore()
+            else -> vm.restart()
+        }
+    }
+    BackHandler(enabled = ui.step != CalibrationStep.INTRO) { goBack() }
 
     Scaffold(
         topBar = {
             BackTopBar("キャリブレーション", onBack = {
-                if (ui.step == CalibrationStep.INTRO) onBack() else vm.restart()
+                if (ui.step == CalibrationStep.INTRO) onBack() else goBack()
             })
         },
     ) { padding ->
@@ -123,7 +130,7 @@ private fun IntroStep(ui: CalibrationUiState, vm: CalibrationViewModel, height: 
         Text("用意するもの", style = MaterialTheme.typography.titleSmall)
         Text(
             "・50〜100 m の安全な道（曲がっていても可。GPS が届く屋外の開けた場所）\n" +
-                "・指定テンポ（ゆっくり・普通・速め）で 1 回ずつ、同じ道を 3 回歩きます\n" +
+                "・ゆっくり・普通・速めから好きなペースを選んで歩きます（1 つだけでも可。3 つ測るとテンポによる歩幅の違いまでわかります）\n" +
                 "・メトロノームの音と振動に足を合わせて歩くと、選んだ距離を進んだところで自動で止まります",
             style = MaterialTheme.typography.bodyMedium,
         )
@@ -267,9 +274,13 @@ private fun DistanceStep(ui: CalibrationUiState, vm: CalibrationViewModel) {
 
 @Composable
 private fun RunStep(ui: CalibrationUiState, vm: CalibrationViewModel) {
+    if (ui.choosingPace) {
+        PaceChooser(ui, vm)
+        return
+    }
     val bpm = ui.tempos.getValue(ui.pace)
     StepTitle(
-        "3. 計測 ${ui.pace.ordinal + 1}/3「${ui.pace.label}」",
+        "3. 計測「${ui.pace.label}」",
         "$bpm BPM のメトロノームに合わせて歩くと、${trim(ui.distanceM ?: 0.0)} m で自動で止まります",
     )
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -321,19 +332,58 @@ private fun RunStep(ui: CalibrationUiState, vm: CalibrationViewModel) {
         }
         RunPhase.DONE -> {
             ui.runs[ui.pace]?.let { RunResultCard(it, ui.runAccuracy[ui.pace]) }
-            val last = ui.pace == Pace.entries.last()
-            Button(onClick = vm::nextRun, modifier = Modifier.fillMaxWidth()) {
-                Text(if (last) "結果を見る" else "次へ（${Pace.entries[ui.pace.ordinal + 1].label}）")
-            }
+            Button(onClick = vm::backToPaces, modifier = Modifier.fillMaxWidth()) { Text("OK（ペースの選択に戻る）") }
             OutlinedButton(onClick = vm::retryRun, modifier = Modifier.fillMaxWidth()) { Text("この回をやり直す") }
-            if (!last) {
-                Text(
-                    "スタート地点に戻ってから次へ進んでください",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+        }
+    }
+}
+
+/** ペースの選択画面。好きな順に 1 つずつ選んで計測する */
+@Composable
+private fun PaceChooser(ui: CalibrationUiState, vm: CalibrationViewModel) {
+    StepTitle(
+        "3. 計測",
+        "測りたいペースを選んでください。どれからでも、1 つだけでも構いません。" +
+            "3 つとも測ると、テンポによる歩幅の違いまでわかります",
+    )
+    Pace.entries.forEach { pace ->
+        val run = ui.runs[pace]
+        InfoCard {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "${pace.label}（${ui.tempos.getValue(pace)} BPM）",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    if (run == null) {
+                        Text("未計測", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                    } else {
+                        Text(
+                            "歩幅 ${cm(run.stride)}・${run.cadence.roundToInt()} BPM・${run.stepCount} 歩",
+                            color = SpotifyGreen,
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        if (run.shouldRetry) {
+                            Text("指定テンポからずれています", color = PaceYellow, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+                if (run == null) {
+                    Button(onClick = { vm.selectPace(pace) }) { Text("計測する") }
+                } else {
+                    OutlinedButton(onClick = { vm.selectPace(pace) }) { Text("もう一度") }
+                }
             }
         }
+    }
+    Text(
+        "1 回ごとにスタート地点に戻ってから計測してください",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Button(onClick = vm::showResult, enabled = ui.runs.isNotEmpty(), modifier = Modifier.fillMaxWidth()) {
+        Text(if (ui.runs.isEmpty()) "1 つ以上計測してください" else "結果を見る（${ui.runs.size} 回分）")
     }
 }
 
@@ -372,22 +422,27 @@ private fun ResultStep(
     val result = ui.result ?: return
     // 保存前の「前回」を覚えておく（保存すると latest が今回の結果に変わるため）
     val previous = remember { latest?.calibration }
-    StepTitle("4. 結果", "テンポごとの歩幅と、テンポ → 歩幅の関係です")
+    StepTitle("4. 結果", "ペースごとの歩幅と、テンポ → 歩幅の関係です")
 
     InfoCard {
-        Pace.entries.forEach { pace ->
-            val run = result.runs.first { it.pace == pace }
+        result.runs.forEach { run ->
             Row {
-                Text(pace.label, modifier = Modifier.weight(1f))
+                Text(run.pace.label, modifier = Modifier.weight(1f))
                 Text("${run.cadence.roundToInt()} BPM", modifier = Modifier.weight(1f), fontFamily = FontFamily.Monospace)
                 Text(cm(run.stride), fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold)
             }
         }
         HorizontalDivider()
+        Text(
+            "代表の歩幅: ${cm(result.representativeStride)}" +
+                if (result.normalRun == null) "（「普通」のテンポ ${result.normalTargetBpm} BPM での推定値）" else "（「普通」の計測値）",
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.SemiBold,
+        )
         ModelSummary(result)
     }
 
-    val normal = result.normalRun.stride
+    val normal = result.representativeStride
     if (previous != null) {
         val rate = StrideCalibration.changeRate(previous.strideLength.toDouble(), normal)
         val sign = if (rate >= 0) "+" else ""
@@ -418,13 +473,23 @@ private fun ResultStep(
         Button(onClick = onDone, modifier = Modifier.fillMaxWidth()) { Text("完了") }
     } else {
         Button(onClick = vm::save, modifier = Modifier.fillMaxWidth()) { Text("保存") }
-        OutlinedButton(onClick = vm::restart, modifier = Modifier.fillMaxWidth()) { Text("最初からやり直す") }
+        if (result.runs.size < Pace.entries.size) {
+            OutlinedButton(onClick = vm::measureMore, modifier = Modifier.fillMaxWidth()) { Text("ほかのペースも測る") }
+        }
+        TextButton(onClick = vm::restart, modifier = Modifier.fillMaxWidth()) { Text("最初からやり直す") }
     }
 }
 
 @Composable
 private fun ModelSummary(result: CalibrationResult) {
-    if (result.modelIsNatural) {
+    if (result.runs.size == 1) {
+        Text(
+            "1 つのペースだけの計測なので、どのテンポでも同じ歩幅として扱います。" +
+                "ほかのペースも測ると、テンポによる歩幅の違いを反映できます",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    } else if (result.modelIsNatural) {
         val per10 = result.model.slope * 10
         Text(
             "テンポが 10 BPM 上がると歩幅が約 ${(per10 * 100).let { "%.1f".format(it) }} cm 伸びます",
@@ -437,7 +502,7 @@ private fun ModelSummary(result: CalibrationResult) {
         )
     } else {
         Text(
-            "速いテンポほど歩幅が伸びる関係になりませんでした。3 回の平均歩幅（${cm(result.model.intercept)}）を使います。" +
+            "速いテンポほど歩幅が伸びる関係になりませんでした。平均歩幅（${cm(result.model.intercept)}）を使います。" +
                 "より正確にするには、メトロノームに合わせてやり直してください",
             color = PaceYellow,
             style = MaterialTheme.typography.bodySmall,

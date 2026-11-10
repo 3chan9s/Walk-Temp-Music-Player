@@ -51,14 +51,15 @@ class CalibrationRepository @Inject constructor(
         dao.latest()?.let { StrideModel(it.modelIntercept.toDouble(), it.modelSlope.toDouble()) }
 
     suspend fun save(result: CalibrationResult, distanceM: Double): Long {
-        val normal = result.normalRun
+        val representative = result.representativeRun
         val calibration = CalibrationEntity(
-            strideLength = normal.stride.toFloat(),
+            strideLength = result.representativeStride.toFloat(),
             measuredAt = System.currentTimeMillis(),
-            method = CalibrationMethod.TEMPO_SWEEP,
+            // 1 回だけなら仕様書の SINGLE、2 回以上ならテンポを変えた計測（TEMPO_SWEEP）
+            method = if (result.runs.size == 1) CalibrationMethod.SINGLE else CalibrationMethod.TEMPO_SWEEP,
             distanceUsed = distanceM.toFloat(),
-            stepCount = normal.stepCount,
-            cadence = normal.cadence.toFloat(),
+            stepCount = representative.stepCount,
+            cadence = representative.cadence.toFloat(),
             modelIntercept = result.model.intercept.toFloat(),
             modelSlope = result.model.slope.toFloat(),
             modelIsNatural = result.modelIsNatural,

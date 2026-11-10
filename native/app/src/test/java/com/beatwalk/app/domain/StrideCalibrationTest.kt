@@ -49,7 +49,33 @@ class StrideCalibrationTest {
         assertEquals(0.005, result.model.slope, 1e-9)
         assertEquals(0.1, result.model.intercept, 1e-9)
         assertEquals(0.70, result.model.strideAt(120.0), 1e-9)
-        assertEquals(Pace.NORMAL, result.normalRun.pace)
+        assertEquals(Pace.NORMAL, result.representativeRun.pace)
+        assertEquals(0.65, result.representativeStride, 1e-9)
+        assertTrue(result.hasTempoRelation)
+    }
+
+    @Test
+    fun `a single run gives a constant stride without tempo relation`() {
+        val result = StrideCalibration.analyze(listOf(CalibrationRun(Pace.FAST, 125, 0.72, 1, 124.0)))
+        assertFalse(result.hasTempoRelation)
+        assertEquals(0.72, result.representativeStride, 1e-9)
+        assertEquals(0.72, result.model.strideAt(100.0), 1e-9)
+        assertEquals(Pace.FAST, result.representativeRun.pace)
+    }
+
+    @Test
+    fun `without the normal run the representative stride is interpolated at the normal tempo`() {
+        // ゆっくり 95 BPM: 0.575 m、速め 125 BPM: 0.725 m → 110 BPM なら 0.65 m
+        val result = StrideCalibration.analyze(
+            listOf(
+                CalibrationRun(Pace.SLOW, 95, 0.575, 1, 95.0),
+                CalibrationRun(Pace.FAST, 125, 0.725, 1, 125.0),
+            ),
+            normalTargetBpm = 110,
+        )
+        assertTrue(result.hasTempoRelation)
+        assertNull(result.normalRun)
+        assertEquals(0.65, result.representativeStride, 1e-9)
     }
 
     @Test

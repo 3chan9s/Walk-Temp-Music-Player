@@ -49,7 +49,10 @@ data class CalibrationUiState(
     val tempos: Map<Pace, Int> = Pace.entries.associateWith { it.defaultBpm },
     /** 選んだ距離（m）。GPS でこの距離だけ離れたら自動でストップする */
     val distanceM: Double? = null,
+    /** 計測中（または計測しようとしている）ペース */
     val pace: Pace = Pace.SLOW,
+    /** true ならペースの選択画面、false なら [pace] の計測画面 */
+    val choosingPace: Boolean = true,
     val phase: RunPhase = RunPhase.READY,
     /** メトロノームの拍（パルス表示用） */
     val beat: Int = 0,
@@ -69,7 +72,8 @@ data class CalibrationUiState(
 )
 
 /**
- * キャリブレーション画面（S-06）。テンポを変えて 3 回歩き、テンポ → 歩幅の関係を求める。仕様書 §4.3
+ * キャリブレーション画面（S-06）。ペース（ゆっくり・普通・速め）を好きな順に 1 つずつ選んで計測し、
+ * テンポ → 歩幅の関係を求める（1 つだけでも可）。仕様書 §4.3
  *
  * 各回は「GO」の時点から GPS で道のり（速度 × 時間、[PathAccumulator]）を積み上げ、
  * 選んだ距離に達したら自動でストップする。曲がった道でも測れる。
@@ -153,8 +157,38 @@ class CalibrationViewModel @Inject constructor(
         // BPM 連動の再生中ならメトロノームと重ならないよう止める
         engine.stop()
         _state.update {
-            it.copy(step = CalibrationStep.RUN, pace = Pace.SLOW, phase = RunPhase.READY, runs = emptyMap(), runAccuracy = emptyMap())
+it.copy(
+                step = CalibrationStep.RUN,
+                choosingPace = true,
+                phase = RunPhase.READY,
+                runs = emptyMap(),
+                runAccuracy = emptyMap(),
+            )
         }
+    }
+
+    /** 選択画面でペースを選ぶ → そのペースの計測画面へ */
+    fun selectPace(pace: Pace) {
+        _state.update {
+            it.copy(
+                pace = pace,
+                choosingPace = false,
+                phase = RunPhase.READY,
+                liveSteps = 0,
+                liveCadence = null,
+                liveDistance = 0.0,
+                runError = null,
+            )
+        }
+    }
+
+    /** 計測画面からペースの選択画面へ戻る（計測中なら中止。測り終えた結果は残す） */
+    fun backToPaces() {
+        metronome.stop()
+        stepJob?.cancel()
+        startFix = null
+        path = null
+        _state.update { it.copy(choosingPace = true, phase = RunPhase.READY, runError = null) }
     }
 
     /** スタート: 4 拍のカウントインの後、歩数と GPS 距離の計測を始める */
@@ -272,16 +306,18 @@ class CalibrationViewModel @Inject constructor(
         _state.update { it.copy(phase = RunPhase.READY, runs = it.runs - it.pace, runAccuracy = it.runAccuracy - it.pace, runError = null) }
     }
 
-    /** 次のペースへ。3 回終わったら結果を計算する */
-    fun nextRun() {
+    /** 測り終えた回（1〜3 回）から結果を計算する */
+    fun showResult() {
         val s = _state.value
-        val nextPace = Pace.entries.getOrNull(s.pace.ordinal + 1)
-        if (nextPace != null) {
-            _state.update { it.copy(pace = nextPace, phase = RunPhase.READY, liveSteps = 0, liveCadence = null, liveDistance = 0.0) }
-        } else {
-            val result = StrideCalibration.analyze(Pace.entries.map { s.runs.getValue(it) })
-            _state.update { it.copy(step = CalibrationStep.RESULT, result = result) }
-        }
+        val runs = Pace.entries.mapNotNull { s.runs[it] }
+        if (runs.isEmpty()) return
+        val result = StrideCalibration.analyze(runs, normalTargetBpm = s.tempos.getValue(Pace.NORMAL))
+        _state.update { it.copy(step = CalibrationStep.RESULT, result = result) }
+    }
+
+    /** 結果画面から選択画面に戻り、ほかのペースを追加で測る */
+    fun measureMore() {
+        _state.update { it.copy(step = CalibrationStep.RUN, choosingPace = true, phase = RunPhase.READY, result = null) }
     }
 
     fun save() {

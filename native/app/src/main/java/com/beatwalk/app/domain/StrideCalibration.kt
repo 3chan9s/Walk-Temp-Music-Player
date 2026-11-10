@@ -57,13 +57,28 @@ data class StrideModel(val intercept: Double, val slope: Double) {
 }
 
 data class CalibrationResult(
+    /** 計測した回（1〜3 回。ペースの順） */
     val runs: List<CalibrationRun>,
     val model: StrideModel,
-    /** テンポが上がるほど歩幅が伸びる自然な関係になったか。false なら 3 回の平均歩幅（傾き 0）で代用 */
+    /** テンポが上がるほど歩幅が伸びる自然な関係になったか。false なら平均歩幅（傾き 0）で代用 */
     val modelIsNatural: Boolean,
+    /** 「普通」のペースの指定テンポ（「普通」を測っていないときの代表歩幅の計算に使う） */
+    val normalTargetBpm: Int = Pace.NORMAL.defaultBpm,
 ) {
-    /** 代表の歩幅（「普通」の回）。仕様書 §4.3.4 の strideLength */
-    val normalRun: CalibrationRun get() = runs.first { it.pace == Pace.NORMAL }
+    val normalRun: CalibrationRun? get() = runs.firstOrNull { it.pace == Pace.NORMAL }
+
+    /** テンポ → 歩幅の関係が求まったか（2 回以上、テンポが違う計測がある） */
+    val hasTempoRelation: Boolean get() = modelIsNatural && runs.size >= 2
+
+    /**
+     * 代表の歩幅。仕様書 §4.3.4 の strideLength。
+     * 「普通」を測っていればその値、なければ関係から「普通」の指定テンポでの歩幅を求める。
+     */
+    val representativeStride: Double get() = normalRun?.stride ?: model.strideAt(normalTargetBpm.toDouble())
+
+    /** 代表の回（歩数・テンポの保存用）。「普通」がなければ指定テンポが一番近い回 */
+    val representativeRun: CalibrationRun
+        get() = normalRun ?: runs.minBy { kotlin.math.abs(it.cadence - normalTargetBpm) }
 }
 
 object StrideCalibration {
@@ -80,8 +95,8 @@ object StrideCalibration {
     /** 前回の計測からこの日数以上たっていたら再計測をすすめる（月 1 回の目安） */
     const val REMEASURE_DAYS = 30
 
-    /** 3 回の計測から「テンポ → 歩幅」の関係を求める */
-    fun analyze(runs: List<CalibrationRun>): CalibrationResult {
+    /** 1〜3 回の計測から「テンポ → 歩幅」の関係を求める（1 回だけなら傾き 0 = どのテンポでも同じ歩幅） */
+    fun analyze(runs: List<CalibrationRun>, normalTargetBpm: Int = Pace.NORMAL.defaultBpm): CalibrationResult {
         require(runs.isNotEmpty())
         val n = runs.size
         val meanX = runs.sumOf { it.cadence } / n
@@ -90,10 +105,10 @@ object StrideCalibration {
         val sxy = runs.sumOf { (it.cadence - meanX) * (it.stride - meanY) }
         // テンポがほぼ同じ（傾きが求まらない）か、速いほど歩幅が縮む不自然な結果なら平均歩幅で代用
         if (n < 2 || sxx < 1e-6 || sxy < 0) {
-            return CalibrationResult(runs, StrideModel(meanY, 0.0), modelIsNatural = false)
+            return CalibrationResult(runs, StrideModel(meanY, 0.0), modelIsNatural = false, normalTargetBpm)
         }
         val slope = sxy / sxx
-        return CalibrationResult(runs, StrideModel(meanY - slope * meanX, slope), modelIsNatural = true)
+        return CalibrationResult(runs, StrideModel(meanY - slope * meanX, slope), modelIsNatural = true, normalTargetBpm)
     }
 
     fun estimatedStrideFromHeight(heightCm: Int): Double = heightCm / 100.0 * HEIGHT_FACTOR

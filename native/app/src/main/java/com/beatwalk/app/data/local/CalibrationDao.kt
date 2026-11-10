@@ -26,15 +26,15 @@ enum class CalibrationMethod { SINGLE, MULTI_AVG, TEMPO_SWEEP }
 @Entity(tableName = "calibrations", indices = [Index("measuredAt")])
 data class CalibrationEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
-    /** 代表の歩幅（m）。「普通」のペースの回 */
+    /** 代表の歩幅（m）。「普通」の回、なければテンポ → 歩幅の関係から求めた「普通」のテンポでの歩幅 */
     val strideLength: Float,
     val measuredAt: Long,
     val method: CalibrationMethod,
     /** 計測に使った距離（m） */
     val distanceUsed: Float,
-    /** 代表（「普通」）の回の歩数 */
+    /** 代表の回（「普通」、なければ指定テンポが一番近い回）の歩数 */
     val stepCount: Int,
-    /** 代表（「普通」）の回の実際のテンポ（歩/分） */
+    /** 代表の回の実際のテンポ（歩/分） */
     val cadence: Float,
     val modelIntercept: Float,
     val modelSlope: Float,
