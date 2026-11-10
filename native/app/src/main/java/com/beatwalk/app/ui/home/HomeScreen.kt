@@ -62,6 +62,7 @@ fun HomeScreen(
     onOpenBpm: () -> Unit,
     onOpenPlaylists: () -> Unit,
     onOpenSpotify: () -> Unit,
+    onOpenCalibration: () -> Unit,
     vm: HomeViewModel = hiltViewModel(),
 ) {
     val authState by vm.authState.collectAsStateWithLifecycle()
@@ -111,8 +112,8 @@ fun HomeScreen(
             ModeCard(
                 icon = Icons.Filled.Straighten,
                 title = "キャリブレーション",
-                description = "歩幅を計測してプロフィールに保存（Phase 3 で実装予定）",
-                enabled = false,
+                description = "テンポを変えて 3 回歩き、歩幅を計測して保存",
+                onClick = onOpenCalibration,
             )
             ModeCard(
                 icon = Icons.Filled.LibraryMusic,

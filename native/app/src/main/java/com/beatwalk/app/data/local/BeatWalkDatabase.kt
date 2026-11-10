@@ -253,18 +253,40 @@ interface MusicDao {
 }
 
 @Database(
-    entities = [TrackEntity::class, PlaylistEntity::class, PlaylistTrackCrossRef::class, PlayHistoryEntity::class],
-    version = 2,
+    entities = [
+        TrackEntity::class, PlaylistEntity::class, PlaylistTrackCrossRef::class, PlayHistoryEntity::class,
+        CalibrationEntity::class, CalibrationRunEntity::class,
+    ],
+    version = 3,
     exportSchema = true,
 )
 abstract class BeatWalkDatabase : RoomDatabase() {
     abstract fun musicDao(): MusicDao
+    abstract fun calibrationDao(): CalibrationDao
 
     companion object {
         /** v2: tracks.isrc を追加 */
         val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE tracks ADD COLUMN isrc TEXT")
+            }
+        }
+
+        /** v3: キャリブレーション結果（calibrations / calibration_runs）を追加 */
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `calibrations` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `strideLength` REAL NOT NULL, `measuredAt` INTEGER NOT NULL, `method` TEXT NOT NULL, `distanceUsed` REAL NOT NULL, `stepCount` INTEGER NOT NULL, `cadence` REAL NOT NULL, `modelIntercept` REAL NOT NULL, `modelSlope` REAL NOT NULL, `modelIsNatural` INTEGER NOT NULL)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_calibrations_measuredAt` ON `calibrations` (`measuredAt`)",
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `calibration_runs` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `calibrationId` INTEGER NOT NULL, `pace` TEXT NOT NULL, `targetBpm` INTEGER NOT NULL, `cadence` REAL NOT NULL, `stepCount` INTEGER NOT NULL, `stride` REAL NOT NULL, FOREIGN KEY(`calibrationId`) REFERENCES `calibrations`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_calibration_runs_calibrationId` ON `calibration_runs` (`calibrationId`)",
+                )
             }
         }
     }

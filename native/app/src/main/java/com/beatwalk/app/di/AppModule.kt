@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.room.Room
 import com.beatwalk.app.BuildConfig
 import com.beatwalk.app.data.local.BeatWalkDatabase
+import com.beatwalk.app.data.local.CalibrationDao
 import com.beatwalk.app.data.local.MusicDao
 import com.beatwalk.app.data.remote.AuthInterceptor
 import com.beatwalk.app.data.remote.DeezerApi
@@ -104,9 +105,12 @@ object AppModule {
     @Singleton
     fun provideDatabase(@ApplicationContext context: Context): BeatWalkDatabase =
         Room.databaseBuilder(context, BeatWalkDatabase::class.java, "beatwalk.db")
-            .addMigrations(BeatWalkDatabase.MIGRATION_1_2)
+            .addMigrations(BeatWalkDatabase.MIGRATION_1_2, BeatWalkDatabase.MIGRATION_2_3)
             .build()
 
     @Provides
     fun provideMusicDao(db: BeatWalkDatabase): MusicDao = db.musicDao()
+
+    @Provides
+    fun provideCalibrationDao(db: BeatWalkDatabase): CalibrationDao = db.calibrationDao()
 }
