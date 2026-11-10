@@ -76,21 +76,74 @@ APK の出力先: `app/build/outputs/apk/debug/app-debug.apk`
 
 ### 4. 使い方
 
-1. 起動して Spotify でログインします（ブラウザで PKCE 認可 → アプリに戻る）。続いて Spotify アプリ側で App Remote の認可を行います。
+1. 起動して「Spotify でログイン」を押します。Spotify アプリがあれば Spotify アプリの許可画面で「同意する」を押すだけです（メールアドレスの入力は不要。アプリがない場合はブラウザでログイン）。続いて Spotify アプリ側で App Remote の認可を行います。
 2. ホームの「プレイリスト・BPM 管理」で Spotify と同期し、自分のプレイリストを開いて「Spotify から曲を取得」を押します。
 3. 「BPM 未登録の曲を自動計測」を押して BPM を登録します。計測できなかった曲は曲をタップして手動で登録します（数値入力またはタップテンポ）。Web 版の `playlistBpmDatabase.json` もインポートできます。
-4. 「BPM 連動」で再生ボタンを押して歩き始めます。
+4. 「BPM 連動」画面を開いて歩き出し、再生ボタンを押します。押した瞬間の歩くテンポに合う曲が流れます。
+   - 曲の下の再生バーをドラッグすると、巻き戻し・早送りができます
+   - 一時停止ボタンで音楽と計測が止まります。もう一度再生ボタンを押すと、止めた曲の続きから流れます
+
+## 細かい動作
+
+- **歩数**: 再生中だけ数えます（再生前に歩いた分は数えない）。一時停止と再生をまたいでも積算します
+- **前回のテンポ**: 端末を手で動かしただけの誤検出を避けるため、10 歩以上続けて歩いたときだけ保存します（60〜160 BPM の範囲のみ）
+- **立ち止まったとき**: 歩いた後に 2 秒間歩行が検出されなければ自動で一時停止し、歩き出すと再開します。立ったまま再生した直後は自動停止しません
+- **BPM の取得元**: 曲一覧に「（解析）」「（Deezer）」と表示します。JSON の書き出しにも `source`（`MANUAL` / `IMPORT` / `DEEZER` / `ANALYZED` / `AUDIO_FEATURES`）を含めます。Web 版はこの項目を無視するので互換性は保たれます
+- **ポッドキャスト**: 一時停止中のものがポッドキャストのときは続きから再生せず、新しく曲を選びます
+
+## データベース（Room）
+
+| バージョン | 内容 |
+|---|---|
+| v1 | tracks / playlists / playlist_tracks / play_history |
+| v2 | `tracks.isrc` を追加（BPM 自動計測で Deezer の同一楽曲を特定するため）。v1 から自動移行し、既存データは消えません |
+
+スキーマは `app/schemas/` に出力しています。
+
+## うまくいかないとき
+
+| 症状 | 原因と対処 |
+|---|---|
+| 「Spotify ログインに失敗しました: AUTHENTICATION_SERVICE_UNAVAILABLE」 | Developer Dashboard の登録とアプリが一致していません。Android packages のパッケージ名・SHA1、APIs used の「Android」、Redirect URI を確認してください。このビルドの SHA1 は Spotify 連携画面の一番下に表示されます。保存後、反映まで数分かかることがあります |
+| 「Client ID が未設定です」 | `native/local.properties` に `spotify.clientId=...` を書いてビルドし直してください |
+| Spotify アプリに接続できない（App Remote） | Spotify アプリをインストールしてログインしてください。上の Dashboard 設定も同じものを使います |
+| プレイリストの曲が取得できない | 2026年2月の仕様変更で、自分が所有・共同編集しているプレイリストしか取得できません |
+| BPM 自動計測で「Deezer に曲が見つかりません」 | Deezer に収録されていない曲です。曲をタップして手動で登録してください |
+| ビルドで Gradle が「25.0.2」などのエラー | JDK 25 で実行しています。`JAVA_HOME` を JDK 21 にしてください |
 
 ## 構成（MVVM + Repository）
 
 ```
 app/src/main/java/com/beatwalk/app/
-├─ domain/        StepDetector, CadenceEstimator, TrackSelector（純粋ロジック・JUnit5 テスト済み）, WalkSessionEngine
-├─ data/auth/     PKCE, Keystore 暗号化 TokenStore, SpotifyAuthRepository
-├─ data/remote/   Retrofit SpotifyWebApi, 401 リフレッシュ / 429 Retry-After インターセプター
-├─ data/spotify/  SpotifyPlayerController（App Remote SDK ラッパー）
+├─ domain/        StepDetector, CadenceEstimator, TrackSelector, TempoEstimator（純粋ロジック・JUnit5 テスト済み）, WalkSessionEngine
+├─ data/auth/     Keystore 暗号化 TokenStore, SpotifyAuthRepository（Spotify Auth Library でログイン、トークン更新は自前）
+├─ data/remote/   Retrofit SpotifyWebApi / DeezerApi, 401 リフレッシュ / 429 Retry-After インターセプター
+├─ data/bpm/      BpmDetector（ISRC → Deezer → 試聴音声の解析）, AudioDecoder（MediaCodec で MP3 → PCM）
+├─ data/spotify/  SpotifyPlayerController（App Remote SDK ラッパー: 再生・キュー・再生位置・アルバムアート）
 ├─ data/sensor/   SensorRepository（TYPE_ACCELEROMETER 50 Hz）
 ├─ data/local/    Room（tracks / playlists / playlist_tracks / play_history）
 ├─ service/       StepDetectionService（Foreground Service, type=health）
-└─ ui/            Compose 画面と ViewModel（BpmViewModel ほか）
+└─ ui/            Compose 画面と ViewModel（BpmViewModel ほか）、画像読み込みは Coil
 ```
+
+## 変更履歴
+
+### 2026-11-11（`871a496`）
+- BPM 連動画面の表示中は、再生前から歩行テンポを計測するようにした（画面を離れるとセンサーを停止）
+- 最初の曲を、再生ボタンを押した瞬間のテンポで選ぶようにした
+- 次の曲は曲の残り 15 秒時点のテンポで決めるようにし、曲の途中の「±7 BPM 変化で次曲をキューイング」を廃止
+- 歩数を再生中だけ数えるようにした
+
+### 2026-10-21（`e6866bd`）
+- ログインを Spotify Auth Library 5.0.0 に変更（Spotify アプリ経由。ブラウザでメールアドレス入力後に進まない問題への対応）
+- ログイン失敗時に Dashboard の確認項目を表示し、Spotify 連携画面に SHA1 を表示
+- BPM 自動計測を追加（ISRC → Deezer の BPM → 30 秒試聴音声の端末内解析）。DB を v2 に移行（`tracks.isrc`）
+- プレイリスト画面を 2×2 モザイクのカバー画像付きグリッドに変更
+- 「歩行セッション開始」ボタンを廃止し、再生ボタンで再生と計測を同時に開始。一時停止中の曲は続きから再生
+- 再生バー（巻き戻し・早送り）を追加
+- シャッフルボタンを廃止し、選曲を常に ±5 BPM 内からランダムに
+- ダークテーマで文字やステータスバーが見えにくい問題を修正
+
+### 2026-10-20（`5274581`）
+- 仕様書 Phase 1-2 の初期実装（Kotlin / Compose / MVVM / Hilt / Room）
+- 歩行テンポ検出、BPM 連動再生（Spotify App Remote SDK）、Spotify 認証、プレイリスト・BPM 管理
