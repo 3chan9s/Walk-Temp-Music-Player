@@ -12,6 +12,11 @@ val PaceRed = Color(0xFFE5484D)
 private val Colors = darkColorScheme(
     primary = SpotifyGreen,
     onPrimary = Color(0xFF00210B),
+    // 時刻選択などで使われる強調色（既定の紫にならないように）
+    primaryContainer = Color(0xFF0F5C2E),
+    onPrimaryContainer = Color(0xFFB8F5C8),
+    secondaryContainer = Color(0xFF243A2C),
+    onSecondaryContainer = Color(0xFFD7F3DF),
     secondary = Color(0xFF7DD3FC),
     background = Color(0xFF0E1116),
     surface = Color(0xFF161B22),

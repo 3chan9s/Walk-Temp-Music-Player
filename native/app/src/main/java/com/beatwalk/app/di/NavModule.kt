@@ -1,0 +1,74 @@
+package com.beatwalk.app.di
+
+import com.beatwalk.app.BuildConfig
+import com.beatwalk.app.data.nav.PlaceSearchRepository
+import com.beatwalk.app.data.nav.RouteRepository
+import com.beatwalk.app.data.nav.osm.NominatimApi
+import com.beatwalk.app.data.nav.osm.NominatimPlaceSearch
+import com.beatwalk.app.data.nav.osm.OsrmApi
+import com.beatwalk.app.data.nav.osm.OsrmRouteRepository
+import dagger.Binds
+import dagger.Module
+import dagger.Provides
+import dagger.hilt.InstallIn
+import dagger.hilt.components.SingletonComponent
+import kotlinx.serialization.json.Json
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import retrofit2.Retrofit
+import retrofit2.converter.kotlinx.serialization.asConverterFactory
+import javax.inject.Qualifier
+import javax.inject.Singleton
+
+/** OpenStreetMap 系サービス用（利用規約に沿った User-Agent 付き）の OkHttpClient */
+@Qualifier
+@Retention(AnnotationRetention.BINARY)
+annotation class OsmHttpClient
+
+/**
+ * ナビゲーションの地図・検索・経路の提供元。
+ * Google Maps に替えるときは、Google 版の PlaceSearchRepository / RouteRepository を作り、
+ * 下の @Binds の 2 行を差し替える（地図表示は ui/nav/map/NavMap.kt の 1 か所）。
+ */
+@Module
+@InstallIn(SingletonComponent::class)
+abstract class NavModule {
+
+    @Binds
+    abstract fun bindPlaceSearch(impl: NominatimPlaceSearch): PlaceSearchRepository
+
+    @Binds
+    abstract fun bindRoute(impl: OsrmRouteRepository): RouteRepository
+
+    companion object {
+        /** アプリ名とバージョンだけを含む（個人情報は入れない） */
+        val USER_AGENT = "BeatWalk/${BuildConfig.VERSION_NAME} (Android; ${BuildConfig.APPLICATION_ID})"
+
+        @Provides
+        @Singleton
+        @OsmHttpClient
+        fun provideOsmClient(@PlainHttpClient base: OkHttpClient): OkHttpClient = base.newBuilder()
+            .addInterceptor { chain ->
+                chain.proceed(chain.request().newBuilder().header("User-Agent", USER_AGENT).build())
+            }
+            .build()
+
+        @Provides
+        @Singleton
+        fun provideNominatimApi(@OsmHttpClient client: OkHttpClient, json: Json): NominatimApi = Retrofit.Builder()
+            .baseUrl("https://nominatim.openstreetmap.org/")
+            .client(client)
+            .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
+            .build()
+            .create(NominatimApi::class.java)
+
+        @Provides
+        @Singleton
+        fun provideOsrmApi(@OsmHttpClient client: OkHttpClient, json: Json): OsrmApi = Retrofit.Builder()
+            .baseUrl("https://routing.openstreetmap.de/")
+            .client(client)
+            .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
+            .build()
+            .create(OsrmApi::class.java)
+    }
+}

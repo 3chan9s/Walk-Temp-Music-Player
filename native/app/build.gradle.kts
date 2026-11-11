@@ -96,6 +96,10 @@ dependencies {
     implementation(libs.okhttp.logging)
     implementation(libs.coil.compose)
     implementation(libs.coil.network.okhttp)
+    // 地図（OpenStreetMap）。Google Maps に替える場合は ui/nav/map/ の実装を差し替える
+    implementation(libs.osmdroid)
+    // TLS 1.3（Android 9 は未対応）。TLS 1.3 のみの経路サーバー（routing.openstreetmap.de）に接続するため
+    implementation(libs.conscrypt)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.coroutines.android)
 

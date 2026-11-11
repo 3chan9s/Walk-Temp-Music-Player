@@ -9,13 +9,15 @@ import androidx.navigation.navArgument
 import com.beatwalk.app.ui.bpm.BpmScreen
 import com.beatwalk.app.ui.calibration.CalibrationScreen
 import com.beatwalk.app.ui.home.HomeScreen
+import com.beatwalk.app.ui.nav.NavScreen
+import com.beatwalk.app.ui.nav.NavSetupScreen
 import com.beatwalk.app.ui.playlists.PlaylistDetailScreen
 import com.beatwalk.app.ui.playlists.PlaylistsScreen
 import com.beatwalk.app.ui.playlists.TrackSearchScreen
 import com.beatwalk.app.ui.splash.SplashScreen
 import com.beatwalk.app.ui.spotify.SpotifyLinkScreen
 
-/** 画面遷移。仕様書 §10（S-01 / S-02 / S-03 / S-06 / S-09 + F-06 プレイリスト管理） */
+/** 画面遷移。仕様書 §10（S-01 / S-02 / S-03 / S-04 / S-05 / S-06 / S-09 + F-06 プレイリスト管理） */
 object Routes {
     const val SPLASH = "splash"
     const val SPOTIFY = "spotify?onboarding={onboarding}"
@@ -25,6 +27,8 @@ object Routes {
     const val PLAYLIST_DETAIL = "playlist/{id}"
     const val SEARCH = "search"
     const val CALIBRATION = "calibration"
+    const val NAV_SETUP = "nav/setup"
+    const val NAV = "nav/run"
 
     fun spotify(onboarding: Boolean) = "spotify?onboarding=$onboarding"
     fun playlist(id: String) = "playlist/${android.net.Uri.encode(id)}"
@@ -63,6 +67,7 @@ fun BeatWalkNavHost() {
                 onOpenPlaylists = { nav.navigate(Routes.PLAYLISTS) },
                 onOpenSpotify = { nav.navigate(Routes.spotify(onboarding = false)) },
                 onOpenCalibration = { nav.navigate(Routes.CALIBRATION) },
+                onOpenNavigation = { nav.navigate(Routes.NAV_SETUP) },
             )
         }
         composable(Routes.BPM) {
@@ -89,6 +94,19 @@ fun BeatWalkNavHost() {
         }
         composable(Routes.CALIBRATION) {
             CalibrationScreen(onBack = { nav.popBackStack() })
+        }
+        composable(Routes.NAV_SETUP) {
+            NavSetupScreen(
+                onBack = { nav.popBackStack() },
+                onStarted = { nav.navigate(Routes.NAV) { popUpTo(Routes.NAV_SETUP) { inclusive = true } } },
+            )
+        }
+        composable(Routes.NAV) {
+            NavScreen(
+                // 終了したらホームへ（二重に呼ばれてもホームより前には戻らない）
+                onClose = { nav.popBackStack(Routes.HOME, inclusive = false) },
+                onOpenPlayer = { nav.navigate(Routes.BPM) },
+            )
         }
     }
 }

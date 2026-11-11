@@ -63,6 +63,7 @@ fun HomeScreen(
     onOpenPlaylists: () -> Unit,
     onOpenSpotify: () -> Unit,
     onOpenCalibration: () -> Unit,
+    onOpenNavigation: () -> Unit,
     vm: HomeViewModel = hiltViewModel(),
 ) {
     val authState by vm.authState.collectAsStateWithLifecycle()
@@ -106,8 +107,8 @@ fun HomeScreen(
             ModeCard(
                 icon = Icons.Filled.Map,
                 title = "ナビゲーション",
-                description = "目的地と到着時刻からペースを誘導（Phase 4 で実装予定）",
-                enabled = false,
+                description = "目的地と到着時刻から必要なテンポを計算して誘導",
+                onClick = onOpenNavigation,
             )
             ModeCard(
                 icon = Icons.Filled.Straighten,

@@ -1,6 +1,10 @@
 package com.beatwalk.app.service
 
+import android.Manifest
 import android.app.Notification
+import android.content.pm.PackageManager
+import androidx.core.content.ContextCompat
+import com.beatwalk.app.domain.nav.NavigationEngine
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
@@ -25,17 +29,20 @@ import javax.inject.Inject
 
 /**
  * バックグラウンド歩行検出（Foreground Service）。仕様書 §6.2
- * 画面オフ中も [WalkSessionEngine] が歩行検出と選曲を継続できるようにプロセスを維持する。
+ * 画面オフ中も [WalkSessionEngine] が歩行検出と選曲を、[NavigationEngine] が GPS とペース誘導を
+ * 継続できるようにプロセスを維持する。ナビ中は音・バイブなしの目立たない通知にする。
  */
 @AndroidEntryPoint
 class StepDetectionService : LifecycleService() {
 
     @Inject lateinit var engine: WalkSessionEngine
     @Inject lateinit var player: SpotifyPlayerController
+    @Inject lateinit var navigation: NavigationEngine
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
         if (intent?.action == ACTION_STOP) {
+            navigation.stop()
             engine.stop()
             ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
             stopSelf()
@@ -45,8 +52,8 @@ class StepDetectionService : LifecycleService() {
             ServiceCompat.startForeground(
                 this,
                 NOTIFICATION_ID,
-                buildNotification("歩行テンポを計測中", "歩き始めると音楽が始まります"),
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ServiceInfo.FOREGROUND_SERVICE_TYPE_HEALTH else 0,
+                buildNotification("歩行テンポを計測中", "歩き始めると音楽が始まります", navigation.state.value.active),
+                foregroundTypes(),
             )
         } catch (e: Exception) {
             // 権限不足等でフォアグラウンド化できない場合も、画面表示中は計測を続ける
@@ -63,13 +70,22 @@ class StepDetectionService : LifecycleService() {
         if (observing) return
         observing = true
         lifecycleScope.launch {
-            combine(engine.state, player.nowPlaying) { s, np ->
-                if (!s.running) null
-                else {
+            combine(engine.state, player.nowPlaying, navigation.state) { s, np, nav ->
+                when {
+                    // ナビ中は残り距離と必要テンポを表示（音楽を止めた後も到着まで続ける）
+                    nav.active && !nav.arrived -> {
+                        val remaining = nav.progress?.remainingM ?: nav.route?.distanceM
+                        val title = "ナビ中" + (remaining?.let { "・残り " + formatDistance(it) } ?: "") +
+                            (nav.plan?.let { "・必要 ${it.playbackBpm.toInt()} BPM" } ?: "")
+                        Triple(title, np?.let { "${it.name} — ${it.artist}" } ?: "", true)
+                    }
+                    !s.running -> null
+                    else -> {
                     val bpm = if (s.manualMode) "${s.manualBpm} BPM（手動）" else s.cadence?.let { "$it BPM" } ?: "-- BPM"
                     val title = "$bpm ・ ${s.steps} 歩"
                     val text = np?.let { "${it.name} — ${it.artist}" } ?: if (s.walking) "選曲中…" else "静止中"
-                    title to text
+                    Triple(title, text, false)
+                    }
                 }
             }.distinctUntilChanged().collect { content ->
                 if (content == null) {
@@ -78,14 +94,32 @@ class StepDetectionService : LifecycleService() {
                 } else if (NotificationManagerCompat.from(this@StepDetectionService).areNotificationsEnabled()) {
                     runCatching {
                         NotificationManagerCompat.from(this@StepDetectionService)
-                            .notify(NOTIFICATION_ID, buildNotification(content.first, content.second))
+                            .notify(NOTIFICATION_ID, buildNotification(content.first, content.second, content.third))
                     }
                 }
             }
         }
     }
 
-    private fun buildNotification(title: String, text: String): Notification {
+    /** フォアグラウンドサービスの種類: 歩行検出（health）と、ナビ中は位置情報（location） */
+    private fun foregroundTypes(): Int {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return 0
+        var types = 0
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE || hasPermission(Manifest.permission.ACTIVITY_RECOGNITION)) {
+            types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_HEALTH
+        }
+        if (navigation.state.value.active && hasPermission(Manifest.permission.ACCESS_FINE_LOCATION)) {
+            types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+        }
+        return types
+    }
+
+    private fun hasPermission(permission: String) =
+        ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
+
+    private fun formatDistance(m: Double) = if (m >= 1000) "%.1f km".format(m / 1000) else "${m.toInt()} m"
+
+    private fun buildNotification(title: String, text: String, navigating: Boolean): Notification {
         val openApp = PendingIntent.getActivity(
             this, 0,
             Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
@@ -96,7 +130,8 @@ class StepDetectionService : LifecycleService() {
             Intent(this, StepDetectionService::class.java).setAction(ACTION_STOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        return NotificationCompat.Builder(this, BeatWalkApp.CHANNEL_SESSION)
+        // ナビ中は目立たない（最小）チャンネル
+        return NotificationCompat.Builder(this, if (navigating) BeatWalkApp.CHANNEL_NAV else BeatWalkApp.CHANNEL_SESSION)
             .setSmallIcon(R.drawable.ic_stat_walk)
             .setContentTitle(title)
             .setContentText(text)
@@ -105,7 +140,8 @@ class StepDetectionService : LifecycleService() {
             .setOnlyAlertOnce(true)
             .setSilent(true)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-            .addAction(0, "停止", stop)
+            .setPriority(if (navigating) NotificationCompat.PRIORITY_MIN else NotificationCompat.PRIORITY_LOW)
+            .addAction(0, if (navigating) "ナビを終了" else "停止", stop)
             .build()
     }
 

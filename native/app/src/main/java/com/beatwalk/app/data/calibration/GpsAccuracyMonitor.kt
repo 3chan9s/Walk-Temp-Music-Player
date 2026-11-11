@@ -54,7 +54,51 @@ class GpsAccuracyMonitor @Inject constructor(
         awaitClose { manager.removeUpdates(listener) }
     }
 
+    /**
+     * GPS に加えて、Wi-Fi・携帯基地局による位置（ネットワーク位置）も流す。屋内などで GPS がつかまらなくても、
+     * おおよその現在地（±数十 m）がすぐ分かる。GPS の測位が直近 [GPS_PRIORITY_MS] 以内にあれば、ネットワーク位置は流さない。
+     * 最初に、端末が覚えている最近の位置（[MAX_LAST_KNOWN_AGE_MS] 以内）を流す。
+     * ナビの出発地の決定など、おおよその位置で足りる用途に使う（歩いた距離の計測には [locations] を使う）。
+     */
+    @SuppressLint("MissingPermission")
+    fun approximateLocations(): Flow<Location> = callbackFlow {
+        val manager = locationManager
+        if (manager == null || !hasPermission) {
+            awaitClose { }
+            return@callbackFlow
+        }
+        var lastGpsAtMs = Long.MIN_VALUE / 2
+        val now = android.os.SystemClock.elapsedRealtime()
+        listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
+            .mapNotNull { runCatching { manager.getLastKnownLocation(it) }.getOrNull() }
+            .filter { now - it.elapsedRealtimeNanos / 1_000_000 <= MAX_LAST_KNOWN_AGE_MS }
+            .maxByOrNull { it.elapsedRealtimeNanos }
+            ?.let { trySend(it) }
+
+        val gpsListener = LocationListener { location ->
+            lastGpsAtMs = android.os.SystemClock.elapsedRealtime()
+            trySend(location)
+        }
+        val networkListener = LocationListener { location ->
+            if (android.os.SystemClock.elapsedRealtime() - lastGpsAtMs > GPS_PRIORITY_MS) trySend(location)
+        }
+        if (manager.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+            manager.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1_000L, 0f, gpsListener, Looper.getMainLooper())
+        }
+        if (manager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
+            manager.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 5_000L, 0f, networkListener, Looper.getMainLooper())
+        }
+        awaitClose {
+            manager.removeUpdates(gpsListener)
+            manager.removeUpdates(networkListener)
+        }
+    }
+
     companion object {
+        /** これより新しい GPS 測位があれば、ネットワーク位置は使わない */
+        const val GPS_PRIORITY_MS = 10_000L
+        /** 端末が覚えている位置のうち、これより古いものは使わない */
+        const val MAX_LAST_KNOWN_AGE_MS = 10 * 60_000L
         /** 仕様書が求める精度 */
         const val REQUIRED_ACCURACY_M = 5f
         /** これより古い測位はスタート地点に使わない */

@@ -55,6 +55,8 @@ data class WalkSessionState(
     val provisional: Boolean = false,
     val sensorError: String? = null,
     val startedAtMs: Long? = null,
+    /** ナビゲーション中の選曲テンポ（必要 BPM）。null なら歩くテンポで選曲 */
+    val targetBpm: Double? = null,
 )
 
 /**
@@ -93,6 +95,19 @@ class WalkSessionEngine @Inject constructor(
 
     /** BPM 連動画面が表示されているか（再生前の計測に使う） */
     private var screenVisible = false
+
+    /** ナビゲーションが指定する選曲テンポ（必要 BPM）。設定中は歩くテンポではなくこの値で選曲する */
+    @Volatile
+    private var targetBpmOverride: Double? = null
+
+    /**
+     * ナビゲーションモードの選曲テンポを設定する（null で解除し、歩くテンポでの選曲に戻る）。
+     * 次の曲（曲の残り 15 秒）からこのテンポで選ぶ。仕様書 §4.2.3
+     */
+    fun setTargetBpm(bpm: Double?) {
+        targetBpmOverride = bpm
+        _state.update { it.copy(targetBpm = bpm) }
+    }
 
     /** BeatWalk が再生/キューした曲の URI */
     private var currentTrackUri: String? = null
@@ -147,14 +162,16 @@ class WalkSessionEngine @Inject constructor(
                 if (resumePausedTrack(manual)) return@withLock
                 // 再生前から計測していれば押した瞬間のテンポ、立ち止まっていれば前回のテンポで選ぶ
                 val walkingBpm = if (manual) null else estimator.current(SystemClock.elapsedRealtime())
+                val target = targetBpmOverride
                 val bpm = when {
+                    target != null -> target
                     manual -> _state.value.manualBpm.toDouble()
                     walkingBpm != null -> walkingBpm
                     else -> lastCadence
                 }
                 if (walkingBpm != null) hasWalked = true
                 val ok = selectAndPlay(bpm, immediate = true)
-                provisionalSelection = ok && !manual && walkingBpm == null
+                provisionalSelection = ok && !manual && walkingBpm == null && target == null
                 _state.update { it.copy(provisional = provisionalSelection) }
             }
         }
@@ -251,6 +268,17 @@ class WalkSessionEngine @Inject constructor(
         if (!s.manualMode && walkingBpm == null) _state.update { it.copy(walking = false, cadence = null) }
         if (!s.running) return@withLock
 
+        // ナビゲーション中: 必要 BPM で選曲する。信号待ちなどで止まっても音楽は止めない
+        targetBpmOverride?.let { target ->
+            if (walkingBpm != null) hasWalked = true
+            if (s.autoPaused) {
+                safely { player.resume() }
+                _state.update { it.copy(autoPaused = false) }
+            }
+            if (currentTrackUri == null) selectAndPlay(target, immediate = true) else queueIfNearEnd(target)
+            return@withLock
+        }
+
         val bpm: Double = when {
             s.manualMode -> s.manualBpm.toDouble()
             walkingBpm != null -> {
@@ -345,7 +373,7 @@ class WalkSessionEngine @Inject constructor(
             if (queuedUris.isNotEmpty()) {
                 safely { player.skipNext() }
             } else {
-                selectAndPlay(currentBpm() ?: lastCadence, immediate = true)
+                selectAndPlay(targetBpmOverride ?: currentBpm() ?: lastCadence, immediate = true)
             }
         }
     }
