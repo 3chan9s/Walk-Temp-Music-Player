@@ -6,9 +6,7 @@ import com.beatwalk.app.data.local.CalibrationEntity
 import com.beatwalk.app.data.local.CalibrationMethod
 import com.beatwalk.app.data.local.CalibrationRunEntity
 import com.beatwalk.app.data.local.CalibrationWithRuns
-import com.beatwalk.app.domain.CalibrationResult
-import com.beatwalk.app.domain.Pace
-import com.beatwalk.app.domain.StrideModel
+import com.beatwalk.app.domain.CalibrationRun
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -18,7 +16,7 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * キャリブレーション結果とユーザープロフィール（身長・計測テンポ）を管理する。仕様書 §4.3 / F-07
+ * キャリブレーション結果とユーザープロフィール（身長）を管理する。仕様書 §4.3 / F-07
  * 歩行データは端末内にのみ保存する（仕様書 §7.2）。
  */
 @Singleton
@@ -37,48 +35,40 @@ class CalibrationRepository @Inject constructor(
         _heightCm.value = value
     }
 
-    /** ペースごとの計測テンポ（未設定は既定値 95 / 110 / 125） */
-    fun paceBpm(pace: Pace): Int = prefs.getInt(KEY_PACE_PREFIX + pace.name, pace.defaultBpm)
-
-    fun setPaceBpm(pace: Pace, bpm: Int) {
-        prefs.edit().putInt(KEY_PACE_PREFIX + pace.name, bpm).apply()
-    }
-
     fun observeLatest(): Flow<CalibrationWithRuns?> = dao.observeLatest()
 
-    /** 最新のテンポ → 歩幅モデル。未計測なら null（呼び出し側で身長 × 0.45 を使う） */
-    suspend fun latestModel(): StrideModel? =
-        dao.latest()?.let { StrideModel(it.modelIntercept.toDouble(), it.modelSlope.toDouble()) }
+    /** 最新の歩幅（m）。未計測なら null（呼び出し側で身長 × 0.45 を使う。仕様書 §4.2.2） */
+    suspend fun latestStride(): Double? = dao.latest()?.strideLength?.toDouble()
 
-    suspend fun save(result: CalibrationResult, distanceM: Double): Long {
-        val representative = result.representativeRun
+    /** 1 回分の計測結果を保存する（仕様書 §4.3.4、方式 SINGLE） */
+    suspend fun save(run: CalibrationRun, targetDistanceM: Double): Long {
+        val stride = run.stride.toFloat()
         val calibration = CalibrationEntity(
-            strideLength = result.representativeStride.toFloat(),
+            strideLength = stride,
             measuredAt = System.currentTimeMillis(),
-            // 1 回だけなら仕様書の SINGLE、2 回以上ならテンポを変えた計測（TEMPO_SWEEP）
-            method = if (result.runs.size == 1) CalibrationMethod.SINGLE else CalibrationMethod.TEMPO_SWEEP,
-            distanceUsed = distanceM.toFloat(),
-            stepCount = representative.stepCount,
-            cadence = representative.cadence.toFloat(),
-            modelIntercept = result.model.intercept.toFloat(),
-            modelSlope = result.model.slope.toFloat(),
-            modelIsNatural = result.modelIsNatural,
+            method = CalibrationMethod.SINGLE,
+            distanceUsed = targetDistanceM.toFloat(),
+            stepCount = run.stepCount,
+            cadence = run.cadence.toFloat(),
+            // 歩幅はテンポによらず一定として扱う（傾き 0）
+            modelIntercept = stride,
+            modelSlope = 0f,
+            modelIsNatural = false,
         )
-        val runs = result.runs.map {
-            CalibrationRunEntity(
-                calibrationId = 0,
-                pace = it.pace.name,
-                targetBpm = it.targetBpm,
-                cadence = it.cadence.toFloat(),
-                stepCount = it.stepCount,
-                stride = it.stride.toFloat(),
-            )
-        }
-        return dao.insertWithRuns(calibration, runs)
+        val detail = CalibrationRunEntity(
+            calibrationId = 0,
+            pace = PACE_SINGLE,
+            targetBpm = 0,
+            cadence = run.cadence.toFloat(),
+            stepCount = run.stepCount,
+            stride = stride,
+        )
+        return dao.insertWithRuns(calibration, listOf(detail))
     }
 
     private companion object {
         const val KEY_HEIGHT = "height_cm"
-        const val KEY_PACE_PREFIX = "calibration_bpm_"
+        /** テンポを指定しない 1 回の計測 */
+        const val PACE_SINGLE = "SINGLE"
     }
 }

@@ -112,7 +112,7 @@ fun HomeScreen(
             ModeCard(
                 icon = Icons.Filled.Straighten,
                 title = "キャリブレーション",
-                description = "テンポを変えて 3 回歩き、歩幅を計測して保存",
+                description = "決めた距離を歩いて、歩幅（距離 ÷ 歩数）を計測して保存",
                 onClick = onOpenCalibration,
             )
             ModeCard(
