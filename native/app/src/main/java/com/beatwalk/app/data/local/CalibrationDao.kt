@@ -14,9 +14,10 @@ import kotlinx.coroutines.flow.Flow
 
 /**
  * キャリブレーション方式。仕様書 §4.3.4 の SINGLE / MULTI_AVG。
- * BeatWalk は 1 回の計測（SINGLE）を使う。TEMPO_SWEEP はテンポを変えて測っていた旧バージョンのデータ用
+ * BeatWalk は 1 回の計測（SINGLE: GPS の道のり / ROUTE: 地図で選んだ目的地までのルート）と、
+ * ナビで歩いたときの自動更新（NAV_AUTO）を使う。TEMPO_SWEEP はテンポを変えて測っていた旧バージョンのデータ用
  */
-enum class CalibrationMethod { SINGLE, MULTI_AVG, TEMPO_SWEEP }
+enum class CalibrationMethod { SINGLE, MULTI_AVG, TEMPO_SWEEP, ROUTE, NAV_AUTO }
 
 /**
  * キャリブレーション結果。仕様書 §4.3.4 の保存データ構造

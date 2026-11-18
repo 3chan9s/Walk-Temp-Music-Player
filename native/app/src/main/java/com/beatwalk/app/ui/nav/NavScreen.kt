@@ -56,6 +56,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.beatwalk.app.domain.nav.NavState
 import com.beatwalk.app.domain.nav.PaceAdvice
 import com.beatwalk.app.domain.nav.PaceLevel
+import com.beatwalk.app.domain.nav.StrideUpdate
+import androidx.compose.ui.text.style.TextAlign
 import com.beatwalk.app.ui.nav.map.NavMap
 import com.beatwalk.app.ui.theme.PaceRed
 import com.beatwalk.app.ui.theme.PaceYellow
@@ -148,7 +150,7 @@ fun NavScreen(onClose: () -> Unit, onOpenPlayer: () -> Unit, vm: NavViewModel = 
         )
 
         if (nav.arrived) {
-            ArrivedCard(onClose = {
+            ArrivedCard(nav.strideUpdate, onClose = {
                 vm.stop()
                 onClose()
             }, modifier = Modifier.align(Alignment.Center))
@@ -320,18 +322,30 @@ private fun MiniPlayer(ui: NavUiState, onPlayPause: () -> Unit, onNext: () -> Un
 }
 
 @Composable
-private fun ArrivedCard(onClose: () -> Unit, modifier: Modifier) {
+private fun ArrivedCard(strideUpdate: StrideUpdate?, onClose: () -> Unit, modifier: Modifier) {
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
         modifier = modifier.padding(32.dp),
     ) {
         Column(Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("目的地に到着しました", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            // 歩いた区間から歩幅を学習して更新した場合
+            strideUpdate?.let { u ->
+                val head = u.before?.let { "歩幅を更新しました: ${cm(it)} → ${cm(u.after)}" } ?: "歩幅を記録しました: ${cm(u.after)}"
+                Text(
+                    "$head\n（今回 ${formatDistance(u.distanceM)} の区間で ${cm(u.measured)}）",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
+            }
             Button(onClick = onClose, colors = ButtonDefaults.buttonColors(containerColor = SpotifyGreen)) { Text("ナビを閉じる") }
         }
     }
 }
 
+
+private fun cm(meters: Double): String = "%.1f cm".format(meters * 100)
 
 private fun formatDistance(m: Double): String = if (m >= 1000) "%.2f km".format(m / 1000) else "${m.roundToInt()} m"
 

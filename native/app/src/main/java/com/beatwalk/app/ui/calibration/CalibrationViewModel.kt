@@ -7,13 +7,23 @@ import androidx.lifecycle.viewModelScope
 import com.beatwalk.app.data.calibration.CalibrationRepository
 import com.beatwalk.app.data.calibration.GpsAccuracyMonitor
 import com.beatwalk.app.data.calibration.Metronome
+import com.beatwalk.app.data.local.CalibrationMethod
 import com.beatwalk.app.data.local.CalibrationWithRuns
+import com.beatwalk.app.data.nav.Place
+import com.beatwalk.app.data.nav.PlaceSearchRepository
+import com.beatwalk.app.data.nav.RouteRepository
+import com.beatwalk.app.data.nav.WalkingRoute
 import com.beatwalk.app.data.sensor.SensorRepository
 import com.beatwalk.app.domain.CalibrationRun
 import com.beatwalk.app.domain.GpsSample
 import com.beatwalk.app.domain.PathAccumulator
 import com.beatwalk.app.domain.StrideCalibration
 import com.beatwalk.app.domain.WalkSessionEngine
+import com.beatwalk.app.domain.nav.GeoPoint
+import com.beatwalk.app.domain.nav.OffRouteDetector
+import com.beatwalk.app.domain.nav.RouteTracker
+import com.beatwalk.app.ui.common.toUserMessage
+import kotlinx.coroutines.CancellationException
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -30,7 +40,15 @@ import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import kotlin.math.roundToInt
 
-enum class CalibrationStep { INTRO, DISTANCE, RUN, RESULT }
+enum class CalibrationStep { INTRO, DISTANCE, ROUTE, RUN, RESULT }
+
+/** 距離の決め方 */
+enum class CalibrationMode {
+    /** 距離を選び、GPS の道のり（速度 × 時間）がその距離に達したら自動ストップ */
+    GPS_DISTANCE,
+    /** 地図で目的地（近くのコンビニなど）を選び、そこまでの徒歩ルートの道のりを使う。着いたら手動ストップ */
+    ROUTE,
+}
 
 enum class RunPhase {
     /** スタート待ち */
@@ -61,7 +79,27 @@ data class CalibrationUiState(
     val runError: String? = null,
     val saved: Boolean = false,
     val gpsAccuracy: Float? = null,
-)
+    val mode: CalibrationMode = CalibrationMode.GPS_DISTANCE,
+    // ---- 地図で目的地を選ぶ方式 ----
+    val myLocation: GeoPoint? = null,
+    val query: String = "",
+    val searching: Boolean = false,
+    val results: List<Place> = emptyList(),
+    val destination: Place? = null,
+    val route: WalkingRoute? = null,
+    val routing: Boolean = false,
+    val routeError: String? = null,
+    /** 計測に使う道のり（スタート地点からルートに沿って目的地まで、m） */
+    val routeDistanceM: Double? = null,
+    /** 目的地までの残り（GPS の現在地から。目安表示用） */
+    val liveRemaining: Double? = null,
+    /** 計測中にルートから外れた */
+    val leftRoute: Boolean = false,
+) {
+    /** 地図で選んだ目的地が計測に使える距離か */
+    val routeUsable: Boolean
+        get() = route != null && route.distanceM in CalibrationViewModel.ROUTE_MIN_M..CalibrationViewModel.ROUTE_MAX_M
+}
 
 /**
  * キャリブレーション画面（S-06）。仕様書 §4.3
@@ -77,6 +115,8 @@ class CalibrationViewModel @Inject constructor(
     private val metronome: Metronome,
     private val gps: GpsAccuracyMonitor,
     private val engine: WalkSessionEngine,
+    private val places: PlaceSearchRepository,
+    private val routes: RouteRepository,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(CalibrationUiState())
@@ -101,6 +141,11 @@ class CalibrationViewModel @Inject constructor(
     /** 計測中の道のり */
     private var path: PathAccumulator? = null
     private var measureStartMs = Long.MAX_VALUE
+    /** 地図で選ぶ方式: 計測中のルート */
+    private var routeTracker: RouteTracker? = null
+    private var lastAlongM = 0.0
+    private val offRoute = OffRouteDetector(thresholdM = OFF_ROUTE_M, sustainMs = OFF_ROUTE_SUSTAIN_MS)
+    private var routeJob: Job? = null
 
     init {
         startGps()
@@ -116,10 +161,16 @@ class CalibrationViewModel @Inject constructor(
 
     private fun onLocation(fix: Location) {
         latestFix = fix
-        _state.update { it.copy(gpsAccuracy = if (fix.hasAccuracy()) fix.accuracy else null) }
+        _state.update {
+            it.copy(gpsAccuracy = if (fix.hasAccuracy()) fix.accuracy else null, myLocation = GeoPoint(fix.latitude, fix.longitude))
+        }
         val s = _state.value
-        val accumulator = path ?: return
         if (s.phase != RunPhase.MEASURING) return
+        if (s.mode == CalibrationMode.ROUTE) {
+            onRouteLocation(fix)
+            return
+        }
+        val accumulator = path ?: return
         val distance = accumulator.add(fix.toSample())
         _state.update { it.copy(liveDistance = distance) }
         // 選んだ距離に達したら自動でストップ
@@ -135,11 +186,135 @@ class CalibrationViewModel @Inject constructor(
     fun setDistance(meters: Double?) =
         _state.update { it.copy(distanceM = meters?.takeIf { m -> m in MIN_DISTANCE_M..MAX_DISTANCE_M }) }
 
+    fun setMode(mode: CalibrationMode) = _state.update { it.copy(mode = mode) }
+
     fun toRun() {
-        if (_state.value.distanceM == null) return
+        val s = _state.value
+        when (s.mode) {
+            CalibrationMode.GPS_DISTANCE -> if (s.distanceM == null) return
+            CalibrationMode.ROUTE -> if (!s.routeUsable) return
+        }
         // BPM 連動の再生中なら合図の音と重ならないよう止める
         engine.stop()
         _state.update { it.copy(step = CalibrationStep.RUN, phase = RunPhase.READY, run = null, runError = null) }
+    }
+
+    // ---------- 地図で目的地を選ぶ方式 ----------
+
+    fun toRouteSelect() = _state.update { it.copy(step = CalibrationStep.ROUTE, mode = CalibrationMode.ROUTE) }
+
+    fun setQuery(text: String) = _state.update { it.copy(query = text) }
+
+    /** 住所・施設名で検索（ボタン押下時だけ呼ぶ：Nominatim の利用規約） */
+    fun search() {
+        val q = _state.value.query.trim()
+        if (q.isEmpty() || _state.value.searching) return
+        viewModelScope.launch {
+            _state.update { it.copy(searching = true, routeError = null) }
+            try {
+                val found = places.search(q, _state.value.myLocation)
+                _state.update { it.copy(results = found, routeError = if (found.isEmpty()) "見つかりませんでした" else null) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _state.update { it.copy(routeError = e.toUserMessage()) }
+            } finally {
+                _state.update { it.copy(searching = false) }
+            }
+        }
+    }
+
+    fun selectPlace(place: Place) {
+        _state.update { it.copy(destination = place, results = emptyList()) }
+        fetchRoute()
+    }
+
+    /** 地図をタップした地点を目的地にする。名前はあとから住所検索で埋める */
+    fun selectPoint(point: GeoPoint) {
+        _state.update { it.copy(destination = Place("地図で選んだ地点", null, point), results = emptyList()) }
+        fetchRoute()
+        viewModelScope.launch {
+            val named = runCatching { places.reverse(point) }.getOrNull() ?: return@launch
+            _state.update { s -> if (s.destination?.point == point) s.copy(destination = named.copy(point = point)) else s }
+        }
+    }
+
+    /** 現在地からルートを取り直す（スタート地点に移動したときなど） */
+    fun retryRoute() = fetchRoute()
+
+    private fun fetchRoute() {
+        val dest = _state.value.destination ?: return
+        val from = _state.value.myLocation
+        if (from == null) {
+            _state.update { it.copy(routeError = "現在地を測位中です。GPS がつかまってから目的地を選び直してください") }
+            return
+        }
+        routeJob?.cancel()
+        routeJob = viewModelScope.launch {
+            _state.update { it.copy(routing = true, route = null, routeError = null) }
+            try {
+                val route = routes.walkingRoute(from, dest.point)
+                _state.update { it.copy(route = route) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _state.update { it.copy(routeError = e.toUserMessage()) }
+            } finally {
+                _state.update { it.copy(routing = false) }
+            }
+        }
+    }
+
+    /** 計測中: ルート上の残りを更新し、ルートから外れていないかを見る */
+    private fun onRouteLocation(fix: Location) {
+        val tracker = routeTracker ?: return
+        val progress = tracker.progress(GeoPoint(fix.latitude, fix.longitude), minAlongM = lastAlongM)
+        lastAlongM = progress.alongM
+        val left = offRoute.update(SystemClock.elapsedRealtime(), progress.offRouteM)
+        _state.update { it.copy(liveRemaining = progress.remainingM, leftRoute = it.leftRoute || left) }
+    }
+
+    /**
+     * 「目的地に着いた」: 歩幅 = スタート地点から目的地までのルートの道のり ÷ 歩数。
+     * GPS で見てまだ目的地から遠ければ確定しない。
+     */
+    fun arrived() {
+        val s = _state.value
+        if (s.phase != RunPhase.MEASURING || s.mode != CalibrationMode.ROUTE) return
+        val remaining = s.liveRemaining
+        if (remaining != null && remaining > ARRIVE_TOLERANCE_M) {
+            _state.update { it.copy(runError = "GPS ではまだ目的地まで約 ${remaining.roundToInt()} m あります。目的地に着いてから押してください") }
+            return
+        }
+        stepJob?.cancel()
+        metronome.stop()
+        val distance = s.routeDistanceM
+        val endMs = SystemClock.elapsedRealtime()
+        routeTracker = null
+        if (s.leftRoute) {
+            _state.update {
+                it.copy(phase = RunPhase.READY, runError = "途中でルートから外れたため、道のりが分かりませんでした。表示したルートどおりに歩いてください")
+            }
+            return
+        }
+        val run = distance?.let { CalibrationRun.fromSteps(it, stepTimes.filter { t -> t <= endMs }) }
+        if (run == null) {
+            _state.update {
+                it.copy(phase = RunPhase.READY, runError = "歩数が少なすぎます。「GO」の合図で歩き出してください")
+            }
+            return
+        }
+        _state.update {
+            it.copy(
+                step = CalibrationStep.RESULT,
+                phase = RunPhase.READY,
+                run = run,
+                runAccuracy = null,
+                liveDistance = run.distanceM,
+                runError = null,
+                saved = false,
+            )
+        }
     }
 
     /** スタート: 「3・2・1・GO」の合図の後、歩数と GPS の道のりの計測を始める */
@@ -200,8 +375,33 @@ class CalibrationViewModel @Inject constructor(
             _state.update { it.copy(phase = RunPhase.READY, runError = "GPS の測位が途切れました。もう一度スタートしてください") }
             return
         }
+        if (_state.value.mode == CalibrationMode.ROUTE) {
+            // スタート地点をルートに投影し、そこから目的地までの道のりを計測距離にする
+            val route = _state.value.route
+            if (route == null) {
+                cancelRun()
+                return
+            }
+            val tracker = RouteTracker(route.points)
+            val start = tracker.progress(GeoPoint(fix.latitude, fix.longitude))
+            if (start.offRouteM > START_OFF_ROUTE_M) {
+                stepJob?.cancel()
+                _state.update {
+                    it.copy(
+                        phase = RunPhase.READY,
+                        runError = "ルートから約 ${start.offRouteM.roundToInt()} m 離れています。ルートのスタート地点（青い点の近くの緑の線の端）に立つか、「ルートを取り直す」を押してください",
+                    )
+                }
+                return
+            }
+            routeTracker = tracker
+            lastAlongM = start.alongM
+            offRoute.reset()
+            _state.update { it.copy(routeDistanceM = start.remainingM, liveRemaining = start.remainingM, leftRoute = false) }
+        } else {
+            path = PathAccumulator(fix.toSample())
+        }
         startFix = fix
-        path = PathAccumulator(fix.toSample())
         measureStartMs = SystemClock.elapsedRealtime()
         _state.update { it.copy(phase = RunPhase.MEASURING) }
     }
@@ -210,6 +410,10 @@ class CalibrationViewModel @Inject constructor(
     fun stopRun() {
         if (_state.value.phase == RunPhase.COUNT_IN) {
             cancelRun()
+            return
+        }
+        if (_state.value.mode == CalibrationMode.ROUTE) {
+            arrived()
             return
         }
         finishRun(latestFix)
@@ -261,7 +465,8 @@ class CalibrationViewModel @Inject constructor(
         stepJob?.cancel()
         startFix = null
         path = null
-        _state.update { it.copy(phase = RunPhase.READY, runError = null) }
+        routeTracker = null
+        _state.update { it.copy(phase = RunPhase.READY, runError = null, leftRoute = false) }
     }
 
     /** 結果画面からもう一度計測する */
@@ -274,7 +479,10 @@ class CalibrationViewModel @Inject constructor(
         val s = _state.value
         val run = s.run ?: return
         viewModelScope.launch {
-            repository.save(run, s.distanceM ?: run.distanceM)
+            when (s.mode) {
+                CalibrationMode.GPS_DISTANCE -> repository.save(run, s.distanceM ?: run.distanceM)
+                CalibrationMode.ROUTE -> repository.save(run, run.distanceM, CalibrationMethod.ROUTE)
+            }
             _state.update { it.copy(saved = true) }
         }
     }
@@ -282,7 +490,7 @@ class CalibrationViewModel @Inject constructor(
     /** 最初からやり直す */
     fun restart() {
         cancelRun()
-        _state.update { CalibrationUiState(distanceM = it.distanceM, gpsAccuracy = it.gpsAccuracy) }
+        _state.update { CalibrationUiState(distanceM = it.distanceM, gpsAccuracy = it.gpsAccuracy, myLocation = it.myLocation, mode = it.mode) }
     }
 
     /** 前回の計測から何日たったか */
@@ -317,5 +525,15 @@ class CalibrationViewModel @Inject constructor(
         /** GPS の誤差（数 m）の影響を抑えるため、短すぎる距離は選べない */
         const val MIN_DISTANCE_M = 30.0
         const val MAX_DISTANCE_M = 300.0
+        /** 地図で選ぶ方式: 両端の位置のずれ（10〜20 m）の影響を抑えるため 300 m 以上 */
+        const val ROUTE_MIN_M = 300.0
+        const val ROUTE_MAX_M = 3_000.0
+        /** スタート時にルートからこれ以上離れていたら始めない */
+        private const val START_OFF_ROUTE_M = 30.0
+        /** 「着いた」を押したとき、GPS で見た残りがこれ以下なら到着とみなす */
+        private const val ARRIVE_TOLERANCE_M = 50.0
+        /** ルートからこの距離以上離れた状態が続いたら「外れた」 */
+        private const val OFF_ROUTE_M = 40.0
+        private const val OFF_ROUTE_SUSTAIN_MS = 15_000L
     }
 }

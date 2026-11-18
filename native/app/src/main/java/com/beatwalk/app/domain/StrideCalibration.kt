@@ -56,4 +56,21 @@ object StrideCalibration {
 
     fun shouldRecommendRemeasure(previousStride: Double, newStride: Double): Boolean =
         abs(changeRate(previousStride, newStride)) >= CHANGE_WARNING
+
+    /** ナビでの学習: これまでの歩幅を「この距離（m）を歩いて測った値」とみなして重みにする */
+    const val NAV_PRIOR_WEIGHT_M = 1_000.0
+    /** ナビでの学習: これまでの歩幅からこの割合を超えて違う結果は、測り方の問題とみなして使わない */
+    const val NAV_MAX_CHANGE = 0.25
+
+    /**
+     * ナビで歩いて測った歩幅を、これまでの歩幅に少しずつ混ぜる（歩いた距離で重み付け）。
+     * 例: これまで 65 cm、1 km 歩いて 70 cm → 67.5 cm。
+     * これまでの値がなければ測った値をそのまま使う。外れ値なら null（更新しない）。
+     */
+    fun blendNavStride(previous: Double?, measured: Double, distanceM: Double): Double? {
+        if (measured !in 0.3..1.2 || distanceM <= 0) return null
+        if (previous == null) return measured
+        if (abs(changeRate(previous, measured)) > NAV_MAX_CHANGE) return null
+        return (previous * NAV_PRIOR_WEIGHT_M + measured * distanceM) / (NAV_PRIOR_WEIGHT_M + distanceM)
+    }
 }

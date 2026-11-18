@@ -7,6 +7,8 @@ import com.beatwalk.app.data.local.CalibrationMethod
 import com.beatwalk.app.data.local.CalibrationRunEntity
 import com.beatwalk.app.data.local.CalibrationWithRuns
 import com.beatwalk.app.domain.CalibrationRun
+import com.beatwalk.app.domain.StrideCalibration
+import com.beatwalk.app.domain.nav.StrideLearner
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -40,13 +42,13 @@ class CalibrationRepository @Inject constructor(
     /** 最新の歩幅（m）。未計測なら null（呼び出し側で身長 × 0.45 を使う。仕様書 §4.2.2） */
     suspend fun latestStride(): Double? = dao.latest()?.strideLength?.toDouble()
 
-    /** 1 回分の計測結果を保存する（仕様書 §4.3.4、方式 SINGLE） */
-    suspend fun save(run: CalibrationRun, targetDistanceM: Double): Long {
+    /** 1 回分の計測結果を保存する（仕様書 §4.3.4、方式 SINGLE / ROUTE） */
+    suspend fun save(run: CalibrationRun, targetDistanceM: Double, method: CalibrationMethod = CalibrationMethod.SINGLE): Long {
         val stride = run.stride.toFloat()
         val calibration = CalibrationEntity(
             strideLength = stride,
             measuredAt = System.currentTimeMillis(),
-            method = CalibrationMethod.SINGLE,
+            method = method,
             distanceUsed = targetDistanceM.toFloat(),
             stepCount = run.stepCount,
             cadence = run.cadence.toFloat(),
@@ -66,9 +68,43 @@ class CalibrationRepository @Inject constructor(
         return dao.insertWithRuns(calibration, listOf(detail))
     }
 
+    /**
+     * ナビで歩いて測った歩幅で、これまでの歩幅を少しずつ修正する（方式 NAV_AUTO）。
+     * @return 更新前と更新後の歩幅（m）。外れ値などで更新しなかったら null
+     */
+    suspend fun learnFromNavigation(result: StrideLearner.Result): Pair<Double?, Double>? {
+        val previous = latestStride()
+        val blended = StrideCalibration.blendNavStride(previous, result.stride, result.distanceM) ?: return null
+        val stride = blended.toFloat()
+        val calibration = CalibrationEntity(
+            strideLength = stride,
+            measuredAt = System.currentTimeMillis(),
+            method = CalibrationMethod.NAV_AUTO,
+            distanceUsed = result.distanceM.toFloat(),
+            stepCount = result.steps,
+            cadence = result.cadence.toFloat(),
+            modelIntercept = stride,
+            modelSlope = 0f,
+            modelIsNatural = false,
+        )
+        val detail = CalibrationRunEntity(
+            calibrationId = 0,
+            pace = PACE_NAV,
+            targetBpm = 0,
+            cadence = result.cadence.toFloat(),
+            stepCount = result.steps,
+            // 明細にはこのナビで測った値そのもの（混ぜる前）を残す
+            stride = result.stride.toFloat(),
+        )
+        dao.insertWithRuns(calibration, listOf(detail))
+        return previous to blended
+    }
+
     private companion object {
         const val KEY_HEIGHT = "height_cm"
         /** テンポを指定しない 1 回の計測 */
         const val PACE_SINGLE = "SINGLE"
+        /** ナビで歩いた区間から測った値 */
+        const val PACE_NAV = "NAV"
     }
 }

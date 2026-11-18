@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.beatwalk.app.data.calibration.GpsAccuracyMonitor
+import com.beatwalk.app.data.local.CalibrationMethod
 import com.beatwalk.app.data.local.CalibrationWithRuns
 import com.beatwalk.app.domain.StrideCalibration
 import com.beatwalk.app.ui.common.BackTopBar
@@ -75,13 +76,23 @@ fun CalibrationScreen(onBack: () -> Unit, vm: CalibrationViewModel = hiltViewMod
         when (ui.step) {
             CalibrationStep.INTRO -> onBack()
             CalibrationStep.DISTANCE -> vm.restart()
-            CalibrationStep.RUN -> if (ui.phase == RunPhase.READY) vm.toDistance() else vm.cancelRun()
+            CalibrationStep.ROUTE -> vm.toDistance()
+            CalibrationStep.RUN -> when {
+                ui.phase != RunPhase.READY -> vm.cancelRun()
+                ui.mode == CalibrationMode.ROUTE -> vm.toRouteSelect()
+                else -> vm.toDistance()
+            }
             CalibrationStep.RESULT -> if (ui.saved) onBack() else vm.retry()
         }
     }
     BackHandler(enabled = ui.step != CalibrationStep.INTRO) { goBack() }
 
     Scaffold(topBar = { BackTopBar("キャリブレーション", onBack = goBack) }) { padding ->
+        // 地図で目的地を選ぶ画面は地図を大きく使うのでスクロールしない
+        if (ui.step == CalibrationStep.ROUTE) {
+            RouteSelectStep(ui, vm, Modifier.fillMaxSize().padding(padding))
+            return@Scaffold
+        }
         Column(
             Modifier
                 .fillMaxSize()
@@ -93,7 +104,8 @@ fun CalibrationScreen(onBack: () -> Unit, vm: CalibrationViewModel = hiltViewMod
             when (ui.step) {
                 CalibrationStep.INTRO -> IntroStep(ui, vm, height, latest)
                 CalibrationStep.DISTANCE -> DistanceStep(ui, vm)
-                CalibrationStep.RUN -> RunStep(ui, vm)
+                CalibrationStep.ROUTE -> Unit
+                CalibrationStep.RUN -> if (ui.mode == CalibrationMode.ROUTE) RouteRunStep(ui, vm) else RunStep(ui, vm)
                 CalibrationStep.RESULT -> ResultStep(ui, vm, height, latest, onDone = onBack)
             }
         }
@@ -114,10 +126,16 @@ private fun IntroStep(ui: CalibrationUiState, vm: CalibrationViewModel, height: 
     InfoCard {
         Text("計測のしかた", style = MaterialTheme.typography.titleSmall)
         Text(
-            "・50〜100 m の安全な道（曲がっていても可。GPS が届く屋外の開けた場所）\n" +
-                "・「3・2・1・GO」の合図で、ふだんのペースで歩き出します\n" +
-                "・選んだ距離を歩くと自動で止まり、歩幅 = 距離 ÷ 歩数 を計算します",
+            "・「3・2・1・GO」の合図で、ふだんのペースで歩き出します。歩幅 = 歩いた道のり ÷ 歩数\n" +
+                "・道のりの測り方は 2 通り:\n" +
+                "　① 距離を選ぶ（50〜100 m）… GPS で測り、その距離で自動で止まります\n" +
+                "　② 地図で目的地を選ぶ（300 m 以上。近くのコンビニなど）… ルートの道のりを使い、着いたら止めます",
             style = MaterialTheme.typography.bodyMedium,
+        )
+        Text(
+            "ナビで 300 m 以上歩くと、その区間からも歩幅を測って少しずつ修正します",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 
@@ -126,7 +144,12 @@ private fun IntroStep(ui: CalibrationUiState, vm: CalibrationViewModel, height: 
         InfoCard {
             Text("前回の結果", style = MaterialTheme.typography.titleSmall)
             Text(
-                "歩幅 ${cm(prev.calibration.strideLength.toDouble())}・${formatDate(prev.calibration.measuredAt)}",
+                "歩幅 ${cm(prev.calibration.strideLength.toDouble())}・${formatDate(prev.calibration.measuredAt)}" +
+                    when (prev.calibration.method) {
+                        CalibrationMethod.NAV_AUTO -> "（ナビで自動修正）"
+                        CalibrationMethod.ROUTE -> "（地図で選んだ目的地まで）"
+                        else -> ""
+                    },
                 style = MaterialTheme.typography.bodyMedium,
             )
             if (days >= StrideCalibration.REMEASURE_DAYS) {
@@ -204,7 +227,36 @@ private fun GpsCard(accuracy: Float?, granted: Boolean, gpsEnabled: Boolean, onR
 
 @Composable
 private fun DistanceStep(ui: CalibrationUiState, vm: CalibrationViewModel) {
-    StepTitle("2. 距離", "この距離を歩いたところで自動で止まります")
+    StepTitle("2. 距離", "歩く道のりの決め方を選んでください")
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilterChip(
+            selected = ui.mode == CalibrationMode.GPS_DISTANCE,
+            onClick = { vm.setMode(CalibrationMode.GPS_DISTANCE) },
+            label = { Text("距離を選ぶ") },
+        )
+        FilterChip(
+            selected = ui.mode == CalibrationMode.ROUTE,
+            onClick = { vm.setMode(CalibrationMode.ROUTE) },
+            label = { Text("地図で目的地を選ぶ") },
+        )
+    }
+    if (ui.mode == CalibrationMode.ROUTE) {
+        InfoCard {
+            Text(
+                "近くのコンビニなど、300 m 以上離れた目的地を地図で選びます。そこまでの徒歩ルートの道のりを、着くまでの歩数で割ります",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Text(
+                "・表示されたルートどおりに歩いてください（違う道を通ると正しく測れません）\n" +
+                    "・目的地の入口に着いたら「目的地に着いた」を押します\n" +
+                    "・地図上の位置と実際の入口は 10〜20 m ずれることがあるため、遠い目的地ほど正確です",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Button(onClick = vm::toRouteSelect, modifier = Modifier.fillMaxWidth()) { Text("地図で目的地を選ぶ") }
+        return
+    }
     var custom by rememberSaveable { mutableStateOf("") }
     val presets = listOf(50.0, 100.0)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -360,7 +412,7 @@ private fun ResultStep(
 // ---------- 共通部品 ----------
 
 @Composable
-private fun StepTitle(title: String, subtitle: String) {
+internal fun StepTitle(title: String, subtitle: String) {
     Column {
         Text(title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
         Text(subtitle, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
@@ -368,7 +420,7 @@ private fun StepTitle(title: String, subtitle: String) {
 }
 
 @Composable
-private fun InfoCard(content: @Composable () -> Unit) {
+internal fun InfoCard(content: @Composable () -> Unit) {
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
         modifier = Modifier.fillMaxWidth(),
@@ -378,7 +430,7 @@ private fun InfoCard(content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun BigText(value: String, label: String) {
+internal fun BigText(value: String, label: String) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Text(value, fontSize = 64.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
         Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
@@ -387,7 +439,7 @@ private fun BigText(value: String, label: String) {
 
 /** 合図の拍に合わせて広がるリング */
 @Composable
-private fun BeatPulse(beat: Int, active: Boolean, color: Color, content: @Composable () -> Unit) {
+internal fun BeatPulse(beat: Int, active: Boolean, color: Color, content: @Composable () -> Unit) {
     val ring = remember { Animatable(0f) }
     LaunchedEffect(beat, active) {
         if (active) {
@@ -412,7 +464,7 @@ private fun BeatPulse(beat: Int, active: Boolean, color: Color, content: @Compos
     }
 }
 
-private fun cm(meters: Double): String = "%.1f cm".format(meters * 100)
+internal fun cm(meters: Double): String = "%.1f cm".format(meters * 100)
 
 private fun trim(d: Double): String = if (abs(d - d.roundToInt()) < 1e-9) "${d.roundToInt()}" else "%.1f".format(d)
 

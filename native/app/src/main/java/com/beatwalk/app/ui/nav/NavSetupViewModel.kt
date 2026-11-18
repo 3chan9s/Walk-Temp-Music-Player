@@ -187,7 +187,10 @@ class NavSetupViewModel @Inject constructor(
     fun startNavigation(): Boolean {
         val s = _state.value
         if (!canStart(s)) return false
-        navigation.start(s.destination!!, s.route!!, s.arrivalAtMs!!, s.strideM)
+        navigation.start(
+            s.destination!!, s.route!!, s.arrivalAtMs!!, s.strideM,
+            calibratedStride = s.strideM.takeIf { s.strideSource == StrideSource.CALIBRATION },
+        )
         StepDetectionService.start(context)
         return true
     }

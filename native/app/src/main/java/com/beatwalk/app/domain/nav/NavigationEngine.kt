@@ -9,10 +9,12 @@ import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import com.beatwalk.app.data.calibration.CalibrationRepository
 import com.beatwalk.app.data.calibration.GpsAccuracyMonitor
 import com.beatwalk.app.data.nav.Place
 import com.beatwalk.app.data.nav.RouteRepository
 import com.beatwalk.app.data.nav.WalkingRoute
+import com.beatwalk.app.data.sensor.SensorRepository
 import com.beatwalk.app.di.ApplicationScope
 import com.beatwalk.app.domain.WalkSessionEngine
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -58,7 +60,12 @@ data class NavState(
     val arrivalNoticed: Boolean = false,
     val arrived: Boolean = false,
     val message: String? = null,
+    /** このナビで歩幅を学習して更新した結果（到着画面に表示） */
+    val strideUpdate: StrideUpdate? = null,
 )
+
+/** ナビで歩いて歩幅を更新した結果（m） */
+data class StrideUpdate(val before: Double?, val after: Double, val measured: Double, val distanceM: Double)
 
 /**
  * ナビゲーション連動モードの中核。仕様書 §4.2（F-03）
@@ -69,6 +76,7 @@ data class NavState(
  * - ルートから外れたら現在地から引き直す
  * - 目的地 300 m 以内で到着を予告し、音楽をフェードアウト
  * - GPS が 10 秒更新されなければ警告し、計算を一時停止
+ * - 歩いた区間から歩幅を学習し、到着・終了時にキャリブレーションの歩幅を少しずつ修正（[StrideLearner]）
  */
 @Singleton
 class NavigationEngine @Inject constructor(
@@ -76,6 +84,8 @@ class NavigationEngine @Inject constructor(
     private val gps: GpsAccuracyMonitor,
     private val routes: RouteRepository,
     private val walk: WalkSessionEngine,
+    private val sensors: SensorRepository,
+    private val calibration: CalibrationRepository,
     @ApplicationScope private val scope: CoroutineScope,
 ) {
     private val _state = MutableStateFlow(NavState())
@@ -91,6 +101,8 @@ class NavigationEngine @Inject constructor(
 
     private var locationJob: Job? = null
     private var tickJob: Job? = null
+    private var stepJob: Job? = null
+    private var learner: StrideLearner? = null
     private var tracker: RouteTracker? = null
     private var lastAlongM = 0.0
     private var lastFixAtMs = 0L
@@ -100,9 +112,13 @@ class NavigationEngine @Inject constructor(
     private val offRoute = OffRouteDetector()
     private var warningUntilMs = 0L
 
-    /** ナビを開始する。呼び出し側はこの後、再生（[WalkSessionEngine.start]）を始める */
-    fun start(destination: Place, route: WalkingRoute, arrivalAtMs: Long, strideM: Double) {
+    /**
+     * ナビを開始する。呼び出し側はこの後、再生（[WalkSessionEngine.start]）を始める
+     * @param calibratedStride キャリブレーション済みの歩幅（学習の外れ値判定に使う。未計測なら null）
+     */
+    fun start(destination: Place, route: WalkingRoute, arrivalAtMs: Long, strideM: Double, calibratedStride: Double? = null) {
         stopJobs()
+        learner = StrideLearner(calibratedStride)
         tracker = RouteTracker(route.points)
         lastAlongM = 0.0
         lastFixAtMs = SystemClock.elapsedRealtime()
@@ -126,12 +142,17 @@ class NavigationEngine @Inject constructor(
                 onTick()
             }
         }
+        // 歩幅の学習用に、音楽の再生とは別に歩数を数える（到着前に音楽を止めても数え続ける）
+        stepJob = scope.launch {
+            sensors.steps().catch { }.collect { t -> learner?.onStep(t) }
+        }
     }
 
     /** ナビを終了する（音楽も止める） */
     fun stop() {
         if (!_state.value.active) return
         stopJobs()
+        finishLearning()
         walk.setTargetBpm(null)
         walk.stop()
         _state.update { it.copy(active = false) }
@@ -140,8 +161,23 @@ class NavigationEngine @Inject constructor(
     private fun stopJobs() {
         locationJob?.cancel()
         tickJob?.cancel()
+        stepJob?.cancel()
         locationJob = null
         tickJob = null
+        stepJob = null
+    }
+
+    /** 学習した歩幅でキャリブレーションの歩幅を修正する（十分な距離を歩いたときだけ） */
+    private fun finishLearning() {
+        val result = learner?.result()
+        learner = null
+        if (result == null) return
+        scope.launch {
+            val updated = runCatching { calibration.learnFromNavigation(result) }.getOrNull() ?: return@launch
+            _state.update {
+                it.copy(strideUpdate = StrideUpdate(updated.first, updated.second, result.stride, result.distanceM))
+            }
+        }
     }
 
     private fun onLocation(fix: Location) {
@@ -153,6 +189,13 @@ class NavigationEngine @Inject constructor(
         val currentTracker = tracker ?: return
         val progress = currentTracker.progress(point, minAlongM = lastAlongM)
         lastAlongM = progress.alongM
+        learner?.onFix(
+            timeMs = fix.elapsedRealtimeNanos / 1_000_000,
+            alongM = progress.alongM,
+            offRouteM = progress.offRouteM,
+            accuracyM = if (fix.hasAccuracy()) fix.accuracy else null,
+            isGps = fix.provider == LocationManager.GPS_PROVIDER,
+        )
 
         // 今の速さ: GPS の速度（ドップラー）を平滑化。取れないときは歩くテンポ × 歩幅
         if (fix.provider == LocationManager.GPS_PROVIDER && fix.hasSpeed()) {
@@ -198,6 +241,7 @@ class NavigationEngine @Inject constructor(
             walk.setTargetBpm(null)
             if (!s.arrivalNoticed) scope.launch { fadeOutAndStopMusic() }
             stopJobs()
+            finishLearning()
             return
         }
         // ルートから外れたら引き直す
@@ -209,6 +253,7 @@ class NavigationEngine @Inject constructor(
         if (!s.active || s.arrived) return
         val now = SystemClock.elapsedRealtime()
         val lost = now - lastFixAtMs > GPS_LOST_MS
+        if (lost) learner?.breakSegment()
         if (lost != s.gpsLost) _state.update { it.copy(gpsLost = lost) }
         if (s.paceWarning && now >= warningUntilMs) _state.update { it.copy(paceWarning = false) }
         // GPS が途切れている間は計算を止める（仕様書 §9）
@@ -235,6 +280,7 @@ class NavigationEngine @Inject constructor(
                 val route = routes.walkingRoute(from, dest.point)
                 tracker = RouteTracker(route.points)
                 lastAlongM = 0.0
+                learner?.breakSegment() // 新しいルートは距離の数え方が変わる
                 offRoute.reset()
                 _state.update { it.copy(route = route, message = "ルートを引き直しました") }
                 recomputePlan(route.distanceM)
