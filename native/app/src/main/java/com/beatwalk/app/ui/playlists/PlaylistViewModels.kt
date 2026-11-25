@@ -206,6 +206,9 @@ class PlaylistDetailViewModel @Inject constructor(
     /** BPM 登録ダイアログ: その曲を流す / 止める */
     val nowPlaying: StateFlow<NowPlaying?> get() = preview.nowPlaying
 
+    /** BPM 登録ダイアログを閉じたら、そこで流した曲を止める */
+    fun stopPreview() = viewModelScope.launch { runCatching { preview.stop() } }
+
     fun togglePreview(uri: String) = viewModelScope.launch {
         try {
             preview.toggle(uri)
@@ -259,6 +262,9 @@ class TrackSearchViewModel @Inject constructor(
 
     /** BPM 登録ダイアログ: その曲を流す / 止める */
     val nowPlaying: StateFlow<NowPlaying?> get() = preview.nowPlaying
+
+    /** BPM 登録ダイアログを閉じたら、そこで流した曲を止める */
+    fun stopPreview() = viewModelScope.launch { runCatching { preview.stop() } }
 
     fun togglePreview(uri: String) = viewModelScope.launch {
         try {

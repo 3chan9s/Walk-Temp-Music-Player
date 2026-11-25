@@ -19,16 +19,31 @@ class TrackPreview @Inject constructor(
     /** この曲が今流れているか */
     fun isPlaying(uri: String): Boolean = player.nowPlaying.value?.let { it.uri == uri && !it.isPaused } == true
 
+    /** ダイアログから流し始めた曲（閉じるときに止める対象） */
+    private var startedUri: String? = null
+
     /** 再生 / 一時停止を切り替える。同じ曲が一時停止中なら続きから */
     suspend fun toggle(uri: String) {
         val np = player.nowPlaying.value
         when {
             np?.uri == uri && !np.isPaused -> player.pause()
-            np?.uri == uri -> player.resume()
+            np?.uri == uri -> {
+                player.resume()
+                startedUri = uri
+            }
             else -> {
                 walk.stop()
                 player.play(uri)
+                startedUri = uri
             }
         }
+    }
+
+    /** ダイアログを閉じたとき: ダイアログから流した曲がまだ流れていれば止める（ほかの再生には触れない） */
+    suspend fun stop() {
+        val uri = startedUri ?: return
+        startedUri = null
+        val np = player.nowPlaying.value
+        if (np != null && np.uri == uri && !np.isPaused) player.pause()
     }
 }

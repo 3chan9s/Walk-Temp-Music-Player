@@ -42,6 +42,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -99,7 +101,11 @@ fun BpmEditDialog(
     onPlayToggle: (() -> Unit)? = null,
     /** 曲のアルバムアート（再生ボタンに表示） */
     imageUrl: String? = null,
+    /** ダイアログが閉じたとき（保存・キャンセル・外側タップ・画面を離れたとき）。流した曲を止めるのに使う */
+    onClosed: (() -> Unit)? = null,
 ) {
+    val currentOnClosed by rememberUpdatedState(onClosed)
+    DisposableEffect(Unit) { onDispose { currentOnClosed?.invoke() } }
     var text by remember { mutableStateOf(initialBpm?.roundToInt()?.toString().orEmpty()) }
     val taps = remember { mutableStateListOf<Long>() }
     val parsed = text.toFloatOrNull()?.takeIf { it in 30f..250f }
