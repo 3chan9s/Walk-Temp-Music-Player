@@ -4,16 +4,40 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import coil3.compose.AsyncImage
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -69,6 +93,12 @@ fun BpmEditDialog(
     onDismiss: () -> Unit,
     onSave: (Float?) -> Unit,
     allowClear: Boolean = true,
+    /** この曲が今流れているか */
+    playing: Boolean = false,
+    /** 曲を流す / 止める（null ならボタンを出さない） */
+    onPlayToggle: (() -> Unit)? = null,
+    /** 曲のアルバムアート（再生ボタンに表示） */
+    imageUrl: String? = null,
 ) {
     var text by remember { mutableStateOf(initialBpm?.roundToInt()?.toString().orEmpty()) }
     val taps = remember { mutableStateListOf<Long>() }
@@ -79,33 +109,114 @@ fun BpmEditDialog(
         title = { Text(title) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                OutlinedTextField(
-                    value = text,
-                    onValueChange = { v -> text = v.filter { it.isDigit() || it == '.' }.take(6) },
-                    label = { Text("BPM") },
-                    singleLine = true,
-                    isError = text.isNotEmpty() && parsed == null,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                // BPM 連動画面と同じ見せ方: 大きな等幅の数字＋下に「BPM」。数字をタップすると直接入力できる
+                val invalid = text.isNotEmpty() && parsed == null
+                // BPM の数字と TAP ボタンを横に並べる
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceEvenly,
                     modifier = Modifier.fillMaxWidth(),
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilledTonalButton(onClick = {
-                        val now = System.currentTimeMillis()
-                        if (taps.isNotEmpty() && now - taps.last() > 2_000) taps.clear()
-                        taps.add(now)
-                        while (taps.size > 9) taps.removeAt(0)
-                        if (taps.size >= 3) {
-                            val bpm = 60_000.0 * (taps.size - 1) / (taps.last() - taps.first())
-                            text = bpm.roundToInt().toString()
-                        }
-                    }) { Text("タップテンポ (${taps.size})") }
+                ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    BasicTextField(
+                        value = text,
+                        onValueChange = { v -> text = v.filter { it.isDigit() || it == '.' }.take(5) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        textStyle = TextStyle(
+                            fontSize = 48.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = FontFamily.Monospace,
+                            textAlign = TextAlign.Center,
+                            color = if (invalid) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                        ),
+                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                        modifier = Modifier.width(120.dp),
+                        decorationBox = { inner ->
+                            Box(contentAlignment = Alignment.Center) {
+                                if (text.isEmpty()) {
+                                    Text(
+                                        "--",
+                                        fontSize = 48.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        fontFamily = FontFamily.Monospace,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                inner()
+                            }
+                        },
+                    )
+                    Text(
+                        if (invalid) "30〜250 で入力" else "BPM",
+                        color = if (invalid) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+                // タップテンポ: 押しやすい大きなボタン。押した瞬間に反応するよう押下で数える
+                var pressed by remember { mutableStateOf(false) }
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(116.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (pressed) MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                            else MaterialTheme.colorScheme.secondaryContainer,
+                        )
+                        .pointerInput(Unit) {
+                            detectTapGestures(onPress = {
+                                pressed = true
+                                val now = System.currentTimeMillis()
+                                if (taps.isNotEmpty() && now - taps.last() > 2_000) taps.clear()
+                                taps.add(now)
+                                while (taps.size > 9) taps.removeAt(0)
+                                if (taps.size >= 3) {
+                                    val bpm = 60_000.0 * (taps.size - 1) / (taps.last() - taps.first())
+                                    text = bpm.roundToInt().toString()
+                                }
+                                tryAwaitRelease()
+                                pressed = false
+                            })
+                        },
+                ) {
+                    Text("TAP", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSecondaryContainer)
+                }
                 }
                 Text(
-                    "曲を聴きながらビートに合わせてタップすると BPM を推定します",
+                    "曲を聴きながら、ビートに合わせて TAP を押すと BPM を推定します",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                HorizontalDivider()
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    // 曲（下に表示）: アルバムアートに再生 / 一時停止マーク。流しながらタップできる
+                    if (onPlayToggle != null) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(80.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant)
+                                .clickable(onClick = onPlayToggle),
+                        ) {
+                            if (imageUrl != null) {
+                                AsyncImage(model = imageUrl, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                            }
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.size(40.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)),
+                            ) {
+                                Icon(
+                                    if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                    contentDescription = if (playing) "一時停止" else "この曲を流す",
+                                    tint = Color.White,
+                                )
+                            }
+                        }
+                    }
+                    Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                }
             }
         },
         confirmButton = {

@@ -11,6 +11,7 @@ import com.beatwalk.app.data.local.PlaylistEntity
 import com.beatwalk.app.data.local.PlaylistSummary
 import com.beatwalk.app.data.local.TrackEntity
 import com.beatwalk.app.data.repository.MusicRepository
+import com.beatwalk.app.data.spotify.NowPlaying
 import com.beatwalk.app.ui.common.toUserMessage
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -116,6 +117,7 @@ class PlaylistDetailViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle,
     private val music: MusicRepository,
     private val detector: BpmDetector,
+    private val preview: TrackPreview,
 ) : ViewModel() {
     val playlistId: String = checkNotNull(savedStateHandle["id"])
 
@@ -201,6 +203,19 @@ class PlaylistDetailViewModel @Inject constructor(
 
     fun remove(trackId: String) = viewModelScope.launch { music.removeFromPlaylist(playlistId, trackId) }
 
+    /** BPM 登録ダイアログ: その曲を流す / 止める */
+    val nowPlaying: StateFlow<NowPlaying?> get() = preview.nowPlaying
+
+    fun togglePreview(uri: String) = viewModelScope.launch {
+        try {
+            preview.toggle(uri)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            _messages.emit(e.toUserMessage())
+        }
+    }
+
     private companion object {
         /** Deezer API の制限（5 秒 50 リクエスト）に余裕を持たせる間隔 */
         const val DEEZER_INTERVAL_MS = 300L
@@ -211,6 +226,7 @@ class PlaylistDetailViewModel @Inject constructor(
 @HiltViewModel
 class TrackSearchViewModel @Inject constructor(
     private val music: MusicRepository,
+    private val preview: TrackPreview,
 ) : ViewModel() {
     private val _results = MutableStateFlow<List<TrackEntity>>(emptyList())
     val results: StateFlow<List<TrackEntity>> = _results
@@ -239,5 +255,18 @@ class TrackSearchViewModel @Inject constructor(
         music.addToManualLibrary(track, bpm)
         _results.value = _results.value.map { if (it.id == track.id) it.copy(bpm = bpm) else it }
         _messages.emit("「${track.name}」を ${"%.0f".format(bpm)} BPM で登録しました")
+    }
+
+    /** BPM 登録ダイアログ: その曲を流す / 止める */
+    val nowPlaying: StateFlow<NowPlaying?> get() = preview.nowPlaying
+
+    fun togglePreview(uri: String) = viewModelScope.launch {
+        try {
+            preview.toggle(uri)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            _messages.emit(e.toUserMessage())
+        }
     }
 }

@@ -392,11 +392,15 @@ fun PlaylistDetailScreen(onBack: () -> Unit, vm: PlaylistDetailViewModel = hiltV
         }
     }
 
+    val nowPlaying by vm.nowPlaying.collectAsStateWithLifecycle()
     editing?.let { t ->
         BpmEditDialog(
             title = "BPM を登録",
             subtitle = "${t.name} — ${t.artist}",
             initialBpm = t.bpm,
+            playing = nowPlaying?.let { it.uri == t.uri && !it.isPaused } == true,
+            onPlayToggle = { vm.togglePreview(t.uri) },
+            imageUrl = t.imageUrl,
             onDismiss = { editing = null },
             onSave = { bpm -> vm.setBpm(t.id, bpm); editing = null },
         )
@@ -469,12 +473,16 @@ fun TrackSearchScreen(onBack: () -> Unit, vm: TrackSearchViewModel = hiltViewMod
         }
     }
 
+    val nowPlaying by vm.nowPlaying.collectAsStateWithLifecycle()
     adding?.let { t ->
         BpmEditDialog(
             title = "BPM を指定して追加",
             subtitle = "${t.name} — ${t.artist}",
             initialBpm = t.bpm,
             allowClear = false,
+            playing = nowPlaying?.let { it.uri == t.uri && !it.isPaused } == true,
+            onPlayToggle = { vm.togglePreview(t.uri) },
+            imageUrl = t.imageUrl,
             onDismiss = { adding = null },
             onSave = { bpm -> if (bpm != null) vm.add(t, bpm); adding = null },
         )
