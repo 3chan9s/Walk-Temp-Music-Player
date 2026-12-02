@@ -18,6 +18,8 @@ import com.beatwalk.app.domain.nav.GeoPoint
  * @param headingUp true ならスマホが向いている方角（進行方向）を地図の上にする。false なら今の回転のまま
  * @param onUserGesture 利用者が地図をドラッグ・回転・ピンチしたとき（追従をやめる合図に使う）
  * @param onTap 地図をタップした地点（目的地の指定に使う。不要なら null）
+ * @param candidates 検索結果の候補地点（小さな丸で表示）
+ * @param onCandidateTap 候補の丸をタップしたとき（候補の番号）
  */
 @Composable
 fun NavMap(
@@ -29,6 +31,8 @@ fun NavMap(
     headingUp: Boolean = false,
     onUserGesture: (() -> Unit)? = null,
     onTap: ((GeoPoint) -> Unit)? = null,
+    candidates: List<GeoPoint> = emptyList(),
+    onCandidateTap: ((Int) -> Unit)? = null,
 ) {
     OsmNavMap(
         // 地図ビューは自分の範囲外にも描画するため、範囲内で切り取る（上の検索欄に重ならないように）
@@ -40,5 +44,7 @@ fun NavMap(
         headingUp = headingUp,
         onUserGesture = onUserGesture,
         onTap = onTap,
+        candidates = candidates,
+        onCandidateTap = onCandidateTap,
     )
 }

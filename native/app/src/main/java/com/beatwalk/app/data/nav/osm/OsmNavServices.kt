@@ -6,6 +6,7 @@ import com.beatwalk.app.data.nav.RouteNotFoundException
 import com.beatwalk.app.data.nav.RouteRepository
 import com.beatwalk.app.data.nav.WalkingRoute
 import com.beatwalk.app.domain.nav.GeoPoint
+import kotlinx.coroutines.delay
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import retrofit2.http.GET
@@ -28,8 +29,10 @@ interface NominatimApi {
         @Query("format") format: String = "jsonv2",
         @Query("limit") limit: Int = 10,
         @Query("accept-language") language: String = "ja",
-        /** 「左,上,右,下」。現在地の近くを優先する（範囲外も結果に含める） */
+        /** 「左,上,右,下」。現在地の近くを優先する */
         @Query("viewbox") viewbox: String? = null,
+        /** 1 なら viewbox の範囲内だけを返す */
+        @Query("bounded") bounded: Int? = null,
     ): List<NominatimPlaceDto>
 
     @GET("reverse")
@@ -54,15 +57,33 @@ class NominatimPlaceSearch @Inject constructor(
     private val api: NominatimApi,
 ) : PlaceSearchRepository {
 
+    /**
+     * 現在地が分かっていれば、まず周辺（約 10 km 四方）に絞って探し、近い順に並べる。
+     * 周辺に見つからなければ範囲を絞らずに探す（このときも近い順）。
+     */
     override suspend fun search(query: String, near: GeoPoint?): List<Place> {
-        val viewbox = near?.let {
-            String.format(Locale.US, "%.4f,%.4f,%.4f,%.4f", it.longitude - 0.1, it.latitude + 0.1, it.longitude + 0.1, it.latitude - 0.1)
+        if (near == null) return api.search(query).mapNotNull { it.toPlace() }
+        val viewbox = String.format(
+            Locale.US, "%.4f,%.4f,%.4f,%.4f",
+            near.longitude - NEAR_DEG, near.latitude + NEAR_DEG, near.longitude + NEAR_DEG, near.latitude - NEAR_DEG,
+        )
+        var found = api.search(query, limit = NEAR_LIMIT, viewbox = viewbox, bounded = 1).mapNotNull { it.toPlace() }
+        if (found.isEmpty()) {
+            delay(NOMINATIM_INTERVAL_MS) // Nominatim の利用規約: 1 秒に 1 回まで
+            found = api.search(query, viewbox = viewbox).mapNotNull { it.toPlace() }
         }
-        return api.search(query, viewbox = viewbox).mapNotNull { it.toPlace() }
+        return found.sortedBy { it.point.distanceTo(near) }
     }
 
     override suspend fun reverse(point: GeoPoint): Place? =
         runCatching { api.reverse(point.latitude, point.longitude).toPlace() }.getOrNull()
+
+    private companion object {
+        /** 周辺検索の範囲（緯度経度 ± この度数。約 5 km） */
+        const val NEAR_DEG = 0.05
+        const val NEAR_LIMIT = 20
+        const val NOMINATIM_INTERVAL_MS = 1_100L
+    }
 
     private fun NominatimPlaceDto.toPlace(): Place? {
         val latitude = lat?.toDoubleOrNull() ?: return null

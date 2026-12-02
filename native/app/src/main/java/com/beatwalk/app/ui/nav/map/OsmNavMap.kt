@@ -46,7 +46,10 @@ internal fun OsmNavMap(
     headingUp: Boolean,
     onUserGesture: (() -> Unit)?,
     onTap: ((GeoPoint) -> Unit)?,
+    candidates: List<GeoPoint>,
+    onCandidateTap: ((Int) -> Unit)?,
 ) {
+    val currentOnCandidateTap by rememberUpdatedState(onCandidateTap)
     val context = LocalContext.current
     val currentOnTap by rememberUpdatedState(onTap)
     val currentOnGesture by rememberUpdatedState(onUserGesture)
@@ -92,15 +95,23 @@ internal fun OsmNavMap(
     }
 
     // 最初に現在地が分かったら、そこを中心にする
+    // 最初に現在地が分かったら、現在地に寄って拡大する（追従を再開したときも同じ）
     var centeredOnce by remember { mutableStateOf(false) }
     LaunchedEffect(myLocation, followMyLocation) {
         val p = myLocation ?: return@LaunchedEffect
-        if (followMyLocation || !centeredOnce) {
-            holder.map.controller.animateTo(p.toOsm())
-            centeredOnce = true
+        when {
+            !centeredOnce -> {
+                holder.focusOn(p, if (followMyLocation) OsmMapHolder.NAV_ZOOM else OsmMapHolder.FOCUS_ZOOM)
+                centeredOnce = true
+            }
+            followMyLocation -> holder.map.controller.animateTo(p.toOsm())
         }
     }
-    // ルートが変わったら全体が見えるように表示する（ナビ中は現在地を追うので行わない）
+    // 追従を再開したら（「進行方向を上に」ボタン）現在地に寄って拡大し直す
+    LaunchedEffect(followMyLocation) {
+        if (followMyLocation && centeredOnce) myLocation?.let { holder.focusOn(it, OsmMapHolder.NAV_ZOOM) }
+    }
+    // 目的地を決めてルートが出たら、ルート全体が見えるように引く（ナビ中は現在地を追うので行わない）
     LaunchedEffect(route) {
         if (route.size >= 2 && !followMyLocation) holder.zoomToRoute(route)
     }
@@ -108,7 +119,7 @@ internal fun OsmNavMap(
     AndroidView(
         modifier = modifier,
         factory = { holder.map },
-        update = { holder.render(myLocation, destination, route) },
+        update = { holder.render(myLocation, destination, route, candidates) { i -> currentOnCandidateTap?.invoke(i) } },
     )
 }
 
@@ -182,8 +193,40 @@ private class OsmMapHolder(context: Context, onTap: (GeoPoint) -> Unit, private 
         }))
     }
 
-    fun render(myLocation: GeoPoint?, destination: GeoPoint?, route: List<GeoPoint>) {
+    /** 検索結果の候補（オレンジの小さな丸） */
+    private val candidateMarkers = mutableListOf<Marker>()
+
+    fun render(
+        myLocation: GeoPoint?,
+        destination: GeoPoint?,
+        route: List<GeoPoint>,
+        candidates: List<GeoPoint> = emptyList(),
+        onCandidateTap: (Int) -> Unit = {},
+    ) {
         val overlays = map.overlays
+        overlays.removeAll(candidateMarkers)
+        candidateMarkers.clear()
+        candidates.forEachIndexed { i, p ->
+            // 選んだ目的地と同じ地点はピンで出すので丸は省く
+            if (p == destination) return@forEachIndexed
+            candidateMarkers += Marker(map).apply {
+                position = p.toOsm()
+                setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                icon = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(Color.parseColor("#F2994A"))
+                    setStroke(5, Color.WHITE)
+                    setSize(40, 40)
+                }
+                setInfoWindow(null)
+                setOnMarkerClickListener { _, _ ->
+                    onCandidateTap(i)
+                    true
+                }
+            }
+        }
+        // 候補は目的地のピン・現在地より下に描く
+        overlays.addAll(candidateMarkers)
         overlays.remove(routeLine)
         overlays.remove(destinationMarker)
         overlays.remove(myLocationMarker)
@@ -215,13 +258,39 @@ private class OsmMapHolder(context: Context, onTap: (GeoPoint) -> Unit, private 
         map.mapOrientation = -degrees
     }
 
+    /** ルート全体が画面に収まるように表示する */
     fun zoomToRoute(route: List<GeoPoint>) {
         val box = BoundingBox.fromGeoPoints(route.map { it.toOsm() })
-        map.post { map.zoomToBoundingBox(box.increaseByScale(1.3f), true, 80) }
+        map.post {
+            val shortSide = minOf(map.width, map.height)
+            if (shortSide < MIN_FIT_PX) {
+                // 地図が小さすぎる（検索結果の一覧などで押しつぶされている）と、余白を引いた表示範囲が
+                // 0 以下になって osmdroid の計算が終わらなくなる。そのときは中心を合わせるだけにする
+                map.controller.animateTo(box.centerWithDateLine)
+                return@post
+            }
+            // 余白は地図の短い辺の 1/6 まで
+            val border = minOf(ROUTE_BORDER_PX, shortSide / 6)
+            map.zoomToBoundingBox(box.increaseByScale(1.3f), true, border)
+        }
     }
 
-    private companion object {
+    /** その地点を中心に、指定の拡大率まで寄る */
+    fun focusOn(point: GeoPoint, zoom: Double) {
+        map.post { map.controller.animateTo(point.toOsm(), zoom, FOCUS_ANIMATION_MS) }
+    }
+
+    companion object {
+        /** 現在地が分かるまでの表示 */
         const val DEFAULT_ZOOM = 16.0
+        /** 現在地に寄ったときの拡大率（スマホの画面幅でおよそ 500 m 四方） */
+        const val FOCUS_ZOOM = 18.0
+        /** ナビ中（現在地を追うとき）の拡大率（およそ 250 m 四方） */
+        const val NAV_ZOOM = 19.0
+        private const val FOCUS_ANIMATION_MS = 600L
+        private const val ROUTE_BORDER_PX = 80
+        /** これより小さい地図ではルート全体への拡大縮小をしない */
+        private const val MIN_FIT_PX = 200
     }
 }
 

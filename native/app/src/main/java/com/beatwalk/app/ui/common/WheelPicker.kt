@@ -38,6 +38,12 @@ fun WheelPicker(
     initialIndex: Int,
     onSelected: (Int) -> Unit,
     modifier: Modifier = Modifier,
+    /**
+     * 外から値を変えたいとき（ボタンで時刻を決めたときなど）。[jumpKey] が変わるたびに、
+     * 今の位置から近い向きに回ってこの値で止まる
+     */
+    jumpTo: Int? = null,
+    jumpKey: Any? = null,
     itemHeight: Dp = 44.dp,
     visibleItems: Int = 5,
     label: (Int) -> String,
@@ -59,6 +65,16 @@ fun WheelPicker(
     }
     val currentOnSelected by rememberUpdatedState(onSelected)
     LaunchedEffect(centerIndex) { currentOnSelected(centerIndex % count) }
+    // 外から値を指定されたら、今の位置から近い向きに回す
+    LaunchedEffect(jumpKey) {
+        val v = jumpTo ?: return@LaunchedEffect
+        val current = centerIndex % count
+        if (v == current) return@LaunchedEffect
+        var delta = (v - current) % count
+        if (delta > count / 2) delta -= count
+        if (delta < -count / 2) delta += count
+        state.animateScrollToItem(centerIndex + delta - half)
+    }
 
     Box(modifier.height(itemHeight * visibleItems), contentAlignment = Alignment.Center) {
         LazyColumn(state = state, flingBehavior = fling, modifier = Modifier.fillMaxSize()) {

@@ -205,6 +205,9 @@ class CalibrationViewModel @Inject constructor(
 
     fun setQuery(text: String) = _state.update { it.copy(query = text) }
 
+    /** 検索結果の一覧を閉じる */
+    fun clearResults() = _state.update { it.copy(results = emptyList()) }
+
     /** 住所・施設名で検索（ボタン押下時だけ呼ぶ：Nominatim の利用規約） */
     fun search() {
         val q = _state.value.query.trim()
@@ -224,14 +227,15 @@ class CalibrationViewModel @Inject constructor(
         }
     }
 
+    /** 検索結果から選ぶ。ほかの候補と見比べられるよう、一覧は残す */
     fun selectPlace(place: Place) {
-        _state.update { it.copy(destination = place, results = emptyList()) }
+        _state.update { it.copy(destination = place) }
         fetchRoute()
     }
 
     /** 地図をタップした地点を目的地にする。名前はあとから住所検索で埋める */
     fun selectPoint(point: GeoPoint) {
-        _state.update { it.copy(destination = Place("地図で選んだ地点", null, point), results = emptyList()) }
+        _state.update { it.copy(destination = Place("地図で選んだ地点", null, point)) }
         fetchRoute()
         viewModelScope.launch {
             val named = runCatching { places.reverse(point) }.getOrNull() ?: return@launch

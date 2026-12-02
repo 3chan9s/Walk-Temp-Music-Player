@@ -21,6 +21,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AssistChip
+import kotlin.math.ceil
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Schedule
@@ -92,7 +94,7 @@ fun NavSetupScreen(onBack: () -> Unit, onStarted: () -> Unit, vm: NavSetupViewMo
         Column(Modifier.fillMaxSize().padding(padding)) {
             SearchBar(ui, vm)
             if (ui.results.isNotEmpty()) {
-                SearchResults(ui.results, onSelect = vm::selectPlace)
+                SearchResultsList(ui.results, ui.destination, onSelect = vm::selectPlace, onClose = vm::clearResults, from = ui.myLocation)
             }
             Box(Modifier.fillMaxWidth().weight(1f)) {
                 NavMap(
@@ -101,6 +103,8 @@ fun NavSetupScreen(onBack: () -> Unit, onStarted: () -> Unit, vm: NavSetupViewMo
                     destination = ui.destination?.point,
                     route = ui.route?.points.orEmpty(),
                     onTap = vm::selectPoint,
+                    candidates = ui.results.map { it.point },
+                    onCandidateTap = { i -> ui.results.getOrNull(i)?.let(vm::selectPlace) },
                 )
                 MapHint(
                     when {
@@ -127,7 +131,9 @@ fun NavSetupScreen(onBack: () -> Unit, onStarted: () -> Unit, vm: NavSetupViewMo
 
     if (showTimePicker) {
         ArrivalTimeSheet(
-            initialMs = ui.arrivalAtMs ?: (System.currentTimeMillis() + 30 * 60_000L),
+            // 未設定なら「ふつうに歩いた所要時間」後を初期値にする
+            initialMs = ui.arrivalAtMs ?: (System.currentTimeMillis() + ((ui.route?.durationSec ?: 1800.0) * 1000).toLong()),
+            normalWalkSec = ui.route?.durationSec,
             onDismiss = { showTimePicker = false },
             onConfirm = { h, m ->
                 vm.setArrival(h, m)
@@ -161,31 +167,6 @@ private fun SearchBar(ui: NavSetupUiState, vm: NavSetupViewModel) {
         },
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
     )
-}
-
-@Composable
-private fun SearchResults(results: List<Place>, onSelect: (Place) -> Unit) {
-    LazyColumn(Modifier.fillMaxWidth().heightIn(max = 220.dp)) {
-        items(results) { place ->
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .clickable { onSelect(place) }
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Icon(Icons.Filled.Place, null, tint = MaterialTheme.colorScheme.primary)
-                Column {
-                    Text(place.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    place.address?.let {
-                        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-            }
-            HorizontalDivider()
-        }
-    }
 }
 
 @Composable
@@ -308,11 +289,13 @@ private fun BottomPanel(ui: NavSetupUiState, vm: NavSetupViewModel, onPickTime: 
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ArrivalTimeSheet(initialMs: Long, onDismiss: () -> Unit, onConfirm: (Int, Int) -> Unit) {
+private fun ArrivalTimeSheet(initialMs: Long, normalWalkSec: Double?, onDismiss: () -> Unit, onConfirm: (Int, Int) -> Unit) {
     val zone = ZoneId.systemDefault()
     val initial = Instant.ofEpochMilli(initialMs).atZone(zone).toLocalTime()
     var hour by remember { mutableStateOf(initial.hour) }
     var minute by remember { mutableStateOf(initial.minute) }
+    // ボタンで決めた時刻（ホイールをそこまで回す）。同じボタンを続けて押しても回るよう押した時刻を鍵にする
+    var jump by remember { mutableStateOf<Triple<Int, Int, Long>?>(null) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     // 選んでいる時刻が今日か明日か、あと何分か
@@ -359,6 +342,8 @@ private fun ArrivalTimeSheet(initialMs: Long, onDismiss: () -> Unit, onConfirm: 
                     WheelPicker(
                         count = 24,
                         initialIndex = initial.hour,
+                        jumpTo = jump?.first,
+                        jumpKey = jump,
                         onSelected = { hour = it },
                         modifier = Modifier.width(96.dp),
                         label = { "%02d".format(it) },
@@ -367,6 +352,8 @@ private fun ArrivalTimeSheet(initialMs: Long, onDismiss: () -> Unit, onConfirm: 
                     WheelPicker(
                         count = 60,
                         initialIndex = initial.minute,
+                        jumpTo = jump?.second,
+                        jumpKey = jump,
                         onSelected = { minute = it },
                         modifier = Modifier.width(96.dp),
                         label = { "%02d".format(it) },
@@ -374,6 +361,17 @@ private fun ArrivalTimeSheet(initialMs: Long, onDismiss: () -> Unit, onConfirm: 
                 }
             }
 
+            // ふつうに歩いた所要時間を基準に、ボタンで到着時刻を決める
+            if (normalWalkSec != null) {
+                val baseMin = ceil(normalWalkSec / 60.0).toInt().coerceAtLeast(1)
+                // ふつうに歩いた所要時間で着く時刻にする（ホイールで微調整できる）
+                val at = java.time.LocalDateTime.now(zone).plusMinutes(baseMin.toLong())
+                AssistChip(
+                    onClick = { jump = Triple(at.hour, at.minute, System.nanoTime()) },
+                    label = { Text("ふつうに歩いて約 $baseMin 分") },
+                    modifier = Modifier.align(Alignment.CenterHorizontally).padding(vertical = 4.dp),
+                )
+            }
             Text(
                 (if (tomorrow) "明日 " else "今日 ") + "%d:%02d に到着（あと %s）".format(hour, minute, formatMinutes(remainingMin * 60.0)),
                 style = MaterialTheme.typography.bodyLarge,

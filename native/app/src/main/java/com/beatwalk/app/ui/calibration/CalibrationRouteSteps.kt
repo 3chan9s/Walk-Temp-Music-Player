@@ -42,6 +42,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.beatwalk.app.data.nav.Place
+import com.beatwalk.app.ui.nav.SearchResultsList
 import com.beatwalk.app.ui.nav.map.NavMap
 import com.beatwalk.app.ui.theme.PaceRed
 import com.beatwalk.app.ui.theme.PaceYellow
@@ -54,7 +55,7 @@ import kotlin.math.roundToInt
 internal fun RouteSelectStep(ui: CalibrationUiState, vm: CalibrationViewModel, modifier: Modifier) {
     Column(modifier) {
         RouteSearchBar(ui, vm)
-        if (ui.results.isNotEmpty()) RouteSearchResults(ui.results, onSelect = vm::selectPlace)
+        if (ui.results.isNotEmpty()) SearchResultsList(ui.results, ui.destination, onSelect = vm::selectPlace, onClose = vm::clearResults, from = ui.myLocation)
         Box(Modifier.fillMaxWidth().weight(1f)) {
             NavMap(
                 modifier = Modifier.fillMaxSize(),
@@ -62,6 +63,8 @@ internal fun RouteSelectStep(ui: CalibrationUiState, vm: CalibrationViewModel, m
                 destination = ui.destination?.point,
                 route = ui.route?.points.orEmpty(),
                 onTap = vm::selectPoint,
+                candidates = ui.results.map { it.point },
+                onCandidateTap = { i -> ui.results.getOrNull(i)?.let(vm::selectPlace) },
             )
             val hint = when {
                 ui.myLocation == null -> "GPS で現在地を測位中…（屋外でお待ちください）"
@@ -145,31 +148,6 @@ private fun RouteSearchBar(ui: CalibrationUiState, vm: CalibrationViewModel) {
         },
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
     )
-}
-
-@Composable
-private fun RouteSearchResults(results: List<Place>, onSelect: (Place) -> Unit) {
-    LazyColumn(Modifier.fillMaxWidth().heightIn(max = 220.dp)) {
-        items(results) { place ->
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .clickable { onSelect(place) }
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Icon(Icons.Filled.Place, null, tint = MaterialTheme.colorScheme.primary)
-                Column {
-                    Text(place.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    place.address?.let {
-                        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-            }
-            HorizontalDivider()
-        }
-    }
 }
 
 // ---------- 地図で目的地を選ぶ方式: 計測 ----------
