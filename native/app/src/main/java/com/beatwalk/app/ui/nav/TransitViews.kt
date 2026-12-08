@@ -9,6 +9,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -67,6 +70,8 @@ fun ItineraryList(itineraries: List<TransitItinerary>, selected: Int?, onSelect:
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+                // 所要時間の内訳（徒歩は灰色、電車は路線の色）
+                LegColorStrip(it, Modifier.padding(vertical = 4.dp))
                 // 乗る駅 → 乗換駅 → 降りる駅
                 Text(
                     stationChain(it),
@@ -120,19 +125,35 @@ fun ItinerarySteps(itinerary: TransitItinerary, exit: StationExit?, walkBeforeNo
                     }
                 }
                 is TransitRideLeg -> {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Filled.Train, null, Modifier.size(20.dp), tint = leg.color?.let { Color(0xFF000000 or it.toLong()) } ?: SpotifyGreen)
-                        Column(Modifier.weight(1f)) {
+                    // 左に路線の色の帯（乗る駅から降りる駅まで）
+                    Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box(Modifier.width(20.dp).fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
+                            Box(
+                                Modifier
+                                    .width(6.dp)
+                                    .fillMaxHeight()
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .background(lineColor(leg.color)),
+                            )
+                        }
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
                                 "${transitClock(leg.startMs)} ${stationName(cleanName(leg.from.name))} 発",
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.SemiBold,
                             )
-                            Text(
-                                leg.lineName + (leg.headsign?.let { "  ${cleanName(it)} 行き" } ?: ""),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                LinePill(leg)
+                                leg.headsign?.let {
+                                    Text(
+                                        "${cleanName(it)} 行き",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
                             Text(
                                 "${transitClock(leg.endMs)} ${stationName(cleanName(leg.to.name))} 着（${minutes(leg.endMs - leg.startMs)} 分）",
                                 style = MaterialTheme.typography.bodyMedium,
@@ -157,6 +178,57 @@ private fun StepRow(icon: ImageVector, title: String, note: String?) {
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.bodyMedium)
             note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        }
+    }
+}
+
+/** 地図用: 電車ルートを、徒歩は灰色の点線、電車は路線の色の線で */
+fun itineraryMapLines(itinerary: TransitItinerary?, ridesOnly: Boolean = false): List<com.beatwalk.app.ui.nav.map.MapLine> =
+    itinerary?.legs.orEmpty().mapNotNull { leg ->
+        when (leg) {
+            is TransitRideLeg -> com.beatwalk.app.ui.nav.map.MapLine(leg.points, leg.color ?: DEFAULT_LINE_RGB)
+            else -> if (ridesOnly) null else com.beatwalk.app.ui.nav.map.MapLine(leg.points, WALK_LINE_RGB, dashed = true)
+        }
+    }
+
+private const val DEFAULT_LINE_RGB = 0x5C6BC0
+private const val WALK_LINE_RGB = 0x757575
+
+/** 路線の色（データに色がなければ青紫） */
+fun lineColor(color: Int?): Color = color?.let { Color(0xFF000000 or it.toLong()) } ?: DEFAULT_LINE_COLOR
+
+private val DEFAULT_LINE_COLOR = Color(0xFF5C6BC0)
+
+/** 路線名を路線の色の札で表示（文字色は背景の明るさで白／黒） */
+@Composable
+fun LinePill(leg: TransitRideLeg) {
+    val bg = lineColor(leg.color)
+    Text(
+        leg.lineName,
+        style = MaterialTheme.typography.labelMedium,
+        fontWeight = FontWeight.Bold,
+        color = if (bg.luminance() > 0.5f) Color.Black else Color.White,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier
+            .clip(RoundedCornerShape(4.dp))
+            .background(bg)
+            .padding(horizontal = 6.dp, vertical = 1.dp),
+    )
+}
+
+/** ルートの内訳を、所要時間に比例した色の帯で表示（徒歩は灰色、電車は路線の色） */
+@Composable
+fun LegColorStrip(itinerary: TransitItinerary, modifier: Modifier = Modifier) {
+    Row(modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+        itinerary.legs.forEach { leg ->
+            val w = (leg.endMs - leg.startMs).coerceAtLeast(30_000L).toFloat()
+            Box(
+                Modifier
+                    .weight(w)
+                    .fillMaxHeight()
+                    .background(if (leg is TransitRideLeg) lineColor(leg.color) else MaterialTheme.colorScheme.outlineVariant),
+            )
         }
     }
 }

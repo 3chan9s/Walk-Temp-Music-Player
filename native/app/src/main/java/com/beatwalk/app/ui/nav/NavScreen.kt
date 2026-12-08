@@ -103,6 +103,8 @@ fun NavScreen(onClose: () -> Unit, onOpenPlayer: () -> Unit, vm: NavViewModel = 
             followMyLocation = tracking,
             headingUp = tracking,
             onUserGesture = { tracking = false },
+            // 乗車中は電車の区間を路線の色で描く
+            lines = if (nav.phase == TripPhase.RIDING) itineraryMapLines(nav.trip?.itinerary, ridesOnly = true) else emptyList(),
         )
 
         // 上部: 戻る＋警告バナー
@@ -262,7 +264,7 @@ private fun BottomPanel(
         if (trip != null && nav.phase == TripPhase.WALK_TO_STATION) {
             val first = trip.firstRide
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Filled.Train, null, Modifier.size(20.dp), tint = SpotifyGreen)
+                Icon(Icons.Filled.Train, null, Modifier.size(20.dp), tint = lineColor(first.color))
                 Text(
                     "  ${stationName(cleanName(first.from.name))} ${transitClock(first.startMs)} 発" + (first.headsign?.let { "（${cleanName(it)} 行き）" } ?: ""),
                     style = MaterialTheme.typography.bodyMedium,

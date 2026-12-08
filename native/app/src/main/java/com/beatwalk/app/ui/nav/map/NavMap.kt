@@ -20,6 +20,7 @@ import com.beatwalk.app.domain.nav.GeoPoint
  * @param onTap 地図をタップした地点（目的地の指定に使う。不要なら null）
  * @param candidates 検索結果の候補地点（小さな丸で表示）
  * @param onCandidateTap 候補の丸をタップしたとき（候補の番号）
+ * @param lines 色分けして描く線（電車ルートの路線の色など）。空でなければ [route] の代わりに描く（[route] は表示範囲の計算に使う）
  */
 @Composable
 fun NavMap(
@@ -33,6 +34,7 @@ fun NavMap(
     onTap: ((GeoPoint) -> Unit)? = null,
     candidates: List<GeoPoint> = emptyList(),
     onCandidateTap: ((Int) -> Unit)? = null,
+    lines: List<MapLine> = emptyList(),
 ) {
     OsmNavMap(
         // 地図ビューは自分の範囲外にも描画するため、範囲内で切り取る（上の検索欄に重ならないように）
@@ -46,5 +48,13 @@ fun NavMap(
         onTap = onTap,
         candidates = candidates,
         onCandidateTap = onCandidateTap,
+        lines = lines,
     )
 }
+
+/**
+ * 地図に描く色付きの線
+ * @param color 0xRRGGBB
+ * @param dashed 点線（徒歩の区間など）
+ */
+data class MapLine(val points: List<GeoPoint>, val color: Int, val dashed: Boolean = false)

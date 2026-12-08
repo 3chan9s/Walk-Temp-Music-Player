@@ -124,6 +124,7 @@ fun NavSetupScreen(onBack: () -> Unit, onStarted: () -> Unit, vm: NavSetupViewMo
                     onTap = if (ui.confirmed) null else vm::selectPoint,
                     candidates = if (ui.confirmed) emptyList() else ui.results.map { it.point },
                     onCandidateTap = { i -> ui.results.getOrNull(i)?.let(vm::selectPlace) },
+                    lines = if (ui.confirmed && ui.transit) itineraryMapLines(ui.itinerary) else emptyList(),
                 )
                 MapHint(
                     when {

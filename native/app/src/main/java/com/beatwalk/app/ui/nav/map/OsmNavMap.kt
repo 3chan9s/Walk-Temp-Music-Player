@@ -48,6 +48,7 @@ internal fun OsmNavMap(
     onTap: ((GeoPoint) -> Unit)?,
     candidates: List<GeoPoint>,
     onCandidateTap: ((Int) -> Unit)?,
+    lines: List<MapLine>,
 ) {
     val currentOnCandidateTap by rememberUpdatedState(onCandidateTap)
     val context = LocalContext.current
@@ -119,7 +120,7 @@ internal fun OsmNavMap(
     AndroidView(
         modifier = modifier,
         factory = { holder.map },
-        update = { holder.render(myLocation, destination, route, candidates) { i -> currentOnCandidateTap?.invoke(i) } },
+        update = { holder.render(myLocation, destination, route, candidates, lines) { i -> currentOnCandidateTap?.invoke(i) } },
     )
 }
 
@@ -196,14 +197,36 @@ private class OsmMapHolder(context: Context, onTap: (GeoPoint) -> Unit, private 
     /** 検索結果の候補（オレンジの小さな丸） */
     private val candidateMarkers = mutableListOf<Marker>()
 
+    /** 色付きの線（電車ルート） */
+    private val linePolylines = mutableListOf<Polyline>()
+    private var lastLines: List<MapLine> = emptyList()
+
     fun render(
         myLocation: GeoPoint?,
         destination: GeoPoint?,
         route: List<GeoPoint>,
         candidates: List<GeoPoint> = emptyList(),
+        lines: List<MapLine> = emptyList(),
         onCandidateTap: (Int) -> Unit = {},
     ) {
         val overlays = map.overlays
+        // 色付きの線は内容が変わったときだけ作り直す
+        if (lines != lastLines) {
+            overlays.removeAll(linePolylines)
+            linePolylines.clear()
+            lines.filter { it.points.size >= 2 }.forEach { l ->
+                linePolylines += Polyline().apply {
+                    outlinePaint.color = Color.rgb((l.color shr 16) and 0xff, (l.color shr 8) and 0xff, l.color and 0xff)
+                    outlinePaint.strokeWidth = if (l.dashed) 8f else 14f
+                    outlinePaint.strokeCap = android.graphics.Paint.Cap.ROUND
+                    if (l.dashed) outlinePaint.pathEffect = android.graphics.DashPathEffect(floatArrayOf(18f, 14f), 0f)
+                    setPoints(l.points.map { it.toOsm() })
+                    infoWindow = null
+                }
+            }
+            lastLines = lines
+        }
+        overlays.removeAll(linePolylines)
         overlays.removeAll(candidateMarkers)
         candidateMarkers.clear()
         candidates.forEachIndexed { i, p ->
@@ -230,7 +253,9 @@ private class OsmMapHolder(context: Context, onTap: (GeoPoint) -> Unit, private 
         overlays.remove(routeLine)
         overlays.remove(destinationMarker)
         overlays.remove(myLocationMarker)
-        if (route.size >= 2) {
+        if (linePolylines.isNotEmpty()) {
+            overlays.addAll(linePolylines)
+        } else if (route.size >= 2) {
             routeLine.setPoints(route.map { it.toOsm() })
             overlays.add(routeLine)
         }
