@@ -13,6 +13,10 @@ import com.beatwalk.app.data.calibration.CalibrationRepository
 import com.beatwalk.app.data.calibration.GpsAccuracyMonitor
 import com.beatwalk.app.data.nav.Place
 import com.beatwalk.app.data.nav.RouteRepository
+import com.beatwalk.app.data.nav.StationExit
+import com.beatwalk.app.data.nav.TransitItinerary
+import com.beatwalk.app.data.nav.TransitRideLeg
+import com.beatwalk.app.data.nav.TransitWalkLeg
 import com.beatwalk.app.data.nav.WalkingRoute
 import com.beatwalk.app.data.sensor.SensorRepository
 import com.beatwalk.app.di.ApplicationScope
@@ -62,7 +66,47 @@ data class NavState(
     val message: String? = null,
     /** このナビで歩幅を学習して更新した結果（到着画面に表示） */
     val strideUpdate: StrideUpdate? = null,
+    /** 電車を使うナビのルート（徒歩だけのナビなら null） */
+    val trip: TransitTrip? = null,
+    val phase: TripPhase = TripPhase.WALK,
 )
+
+/** ナビの段階 */
+enum class TripPhase {
+    /** 徒歩だけのナビ */
+    WALK,
+    /** 電車ナビ: 乗る駅まで歩く（発車時刻に間に合うテンポ） */
+    WALK_TO_STATION,
+    /** 電車ナビ: 乗車中（テンポ連動なし。音楽はそのまま流す） */
+    RIDING,
+    /** 電車ナビ: 降りた駅から目的地まで歩く（到着希望時刻に間に合うテンポ） */
+    WALK_TO_DESTINATION,
+}
+
+/**
+ * 電車を使うナビ
+ * @param arrivalAtMs 目的地の到着希望時刻（epoch ms）
+ * @param exit 目的地に近い出口（分からなければ null）
+ */
+data class TransitTrip(
+    val itinerary: TransitItinerary,
+    val destination: Place,
+    val arrivalAtMs: Long,
+    val exit: StationExit?,
+) {
+    val firstRide: TransitRideLeg get() = itinerary.rides.first()
+    val lastRide: TransitRideLeg get() = itinerary.rides.last()
+
+    /** 最初の電車の発車時刻より少し前（改札・ホームまでの時間）を、駅まで歩く区間の到着目標にする */
+    val boardByMs: Long get() = firstRide.startMs - BOARDING_MARGIN_MS
+
+    companion object {
+        const val BOARDING_MARGIN_MS = 2 * 60_000L
+    }
+}
+
+/** 駅名に「駅」を付ける（すでに付いていればそのまま） */
+fun stationName(name: String): String = if (name.endsWith("駅")) name else name + "駅"
 
 /** ナビで歩いて歩幅を更新した結果（m） */
 data class StrideUpdate(val before: Double?, val after: Double, val measured: Double, val distanceM: Double)
@@ -111,19 +155,14 @@ class NavigationEngine @Inject constructor(
     private val shortage = PaceShortageDetector()
     private val offRoute = OffRouteDetector()
     private var warningUntilMs = 0L
+    /** 降りる駅の近くで止まっている位置が続いた回数 */
+    private var alightFixes = 0
 
     /**
      * ナビを開始する。呼び出し側はこの後、再生（[WalkSessionEngine.start]）を始める
      * @param calibratedStride キャリブレーション済みの歩幅（学習の外れ値判定に使う。未計測なら null）
      */
     fun start(destination: Place, route: WalkingRoute, arrivalAtMs: Long, strideM: Double, calibratedStride: Double? = null) {
-        stopJobs()
-        learner = StrideLearner(calibratedStride)
-        tracker = RouteTracker(route.points)
-        lastAlongM = 0.0
-        lastFixAtMs = SystemClock.elapsedRealtime()
-        speedEwmaMpm = null
-        offRoute.reset()
         _state.value = NavState(
             active = true,
             destination = destination,
@@ -131,8 +170,47 @@ class NavigationEngine @Inject constructor(
             arrivalAtMs = arrivalAtMs,
             strideM = strideM,
         )
-        // 最初の必要 BPM で選曲を始める
-        recomputePlan(route.distanceM)
+        startSession(calibratedStride)
+        beginWalk(route)
+    }
+
+    /**
+     * 電車を使うナビを開始する。
+     * 乗る駅までは発車時刻に間に合うテンポ、乗車中はテンポ連動なし、降りた駅からは到着希望時刻に間に合うテンポで選曲する。
+     */
+    fun startTransit(trip: TransitTrip, strideM: Double, calibratedStride: Double? = null) {
+        val walk = trip.itinerary.walkBefore
+        val station = Place(stationName(trip.firstRide.from.name), trip.firstRide.lineName, trip.firstRide.from.point)
+        _state.value = NavState(
+            active = true,
+            destination = station,
+            route = walk?.toWalkingRoute(),
+            arrivalAtMs = trip.boardByMs,
+            strideM = strideM,
+            trip = trip,
+            phase = TripPhase.WALK_TO_STATION,
+        )
+        startSession(calibratedStride)
+        val route = _state.value.route
+        if (route == null) enterRiding() else beginWalk(route)
+    }
+
+    /** 乗る駅に着いた（自動で判定できないときの「駅に着いた」ボタン） */
+    fun boardedManually() {
+        if (_state.value.phase == TripPhase.WALK_TO_STATION) enterRiding()
+    }
+
+    /** 降りる駅で電車を降りた（自動で判定できないときの「電車を降りた」ボタン） */
+    fun alightedManually() {
+        val s = _state.value
+        if (s.phase == TripPhase.RIDING) enterFinalWalk(s.myLocation ?: s.trip?.lastRide?.to?.point ?: return)
+    }
+
+    /** 位置・時刻の監視と歩数の計測を始める（ナビ全体で 1 回） */
+    private fun startSession(calibratedStride: Double?) {
+        stopJobs()
+        learner = StrideLearner(calibratedStride)
+        alightFixes = 0
         locationJob = scope.launch {
             gps.approximateLocations().catch { }.collect { onLocation(it) }
         }
@@ -147,6 +225,87 @@ class NavigationEngine @Inject constructor(
             sensors.steps().catch { }.collect { t -> learner?.onStep(t) }
         }
     }
+
+    /** 徒歩区間を始める（ルートの追跡をやり直し、最初の必要 BPM で選曲する） */
+    private fun beginWalk(route: WalkingRoute) {
+        tracker = RouteTracker(route.points)
+        lastAlongM = 0.0
+        lastFixAtMs = SystemClock.elapsedRealtime()
+        speedEwmaMpm = null
+        offRoute.reset()
+        recomputePlan(route.distanceM)
+    }
+
+    /** 乗車中にする。音楽は止めず、今のテンポのまま流す（電車の中ではテンポを合わせない） */
+    private fun enterRiding() {
+        val trip = _state.value.trip ?: return
+        tracker = null
+        learner?.breakSegment()
+        alightFixes = 0
+        // 選曲テンポは今のまま（なければふつうのテンポ）にしておく。テンポ指定を外すと、立ち止まったときに音楽が止まるため
+        walk.setTargetBpm(walk.state.value.targetBpm ?: RIDING_DEFAULT_BPM)
+        val first = trip.firstRide
+        _state.update {
+            it.copy(
+                phase = TripPhase.RIDING,
+                destination = Place(stationName(trip.lastRide.to.name), trip.lastRide.lineName, trip.lastRide.to.point),
+                route = WalkingRoute(trip.itinerary.rides.flatMap { r -> r.points }, 0.0, 0.0),
+                progress = null,
+                plan = null,
+                paceLevel = null,
+                paceWarning = false,
+                etaAtMs = null,
+                gpsLost = false,
+                message = "${first.lineName}" + (first.headsign?.let { h -> "（$h）" } ?: "") + " に乗ってください",
+            )
+        }
+    }
+
+    /** 降りた駅から目的地まで歩く区間にする（[from] から徒歩ルートを引き直す） */
+    private fun enterFinalWalk(from: GeoPoint) {
+        val trip = _state.value.trip ?: return
+        tracker = null
+        learner?.breakSegment()
+        val fallback = trip.itinerary.walkAfter?.toWalkingRoute()
+        _state.update {
+            it.copy(
+                phase = TripPhase.WALK_TO_DESTINATION,
+                destination = trip.destination,
+                route = fallback,
+                arrivalAtMs = trip.arrivalAtMs,
+                rerouting = true,
+                message = trip.exit?.let { e -> "${e.label}から出てください" } ?: "目的地まで歩きます",
+            )
+        }
+        scope.launch {
+            val route = try {
+                routes.walkingRoute(from, trip.destination.point)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                fallback
+            }
+            _state.update { it.copy(rerouting = false, route = route) }
+            if (route == null) {
+                _state.update { it.copy(message = "徒歩ルートを取得できませんでした（通信を確認してください）") }
+            } else if (_state.value.active && _state.value.phase == TripPhase.WALK_TO_DESTINATION) {
+                beginWalk(route)
+            }
+        }
+    }
+
+    /** 乗車中の位置: 降りる駅の近くで止まったら（電車を降りたとみなし）目的地までの徒歩にする */
+    private fun onRidingLocation(fix: Location, point: GeoPoint) {
+        val trip = _state.value.trip ?: return
+        _state.update { it.copy(myLocation = point) }
+        val near = point.distanceTo(trip.lastRide.to.point) <= ALIGHT_RADIUS_M
+        val slow = fix.hasSpeed() && fix.speed < ALIGHT_MAX_SPEED_MPS
+        alightFixes = if (near && slow) alightFixes + 1 else 0
+        if (alightFixes >= ALIGHT_FIXES) enterFinalWalk(point)
+    }
+
+    private fun TransitWalkLeg.toWalkingRoute(): WalkingRoute? =
+        if (points.size < 2) null else WalkingRoute(points, distanceM, (endMs - startMs) / 1000.0)
 
     /** ナビを終了する（音楽も止める） */
     fun stop() {
@@ -186,7 +345,15 @@ class NavigationEngine @Inject constructor(
         val now = SystemClock.elapsedRealtime()
         lastFixAtMs = now
         val point = GeoPoint(fix.latitude, fix.longitude)
-        val currentTracker = tracker ?: return
+        if (s.phase == TripPhase.RIDING) {
+            onRidingLocation(fix, point)
+            return
+        }
+        val currentTracker = tracker ?: run {
+            // 降りた駅からの徒歩ルートを検索中
+            _state.update { it.copy(myLocation = point) }
+            return
+        }
         val progress = currentTracker.progress(point, minAlongM = lastAlongM)
         lastAlongM = progress.alongM
         learner?.onFix(
@@ -227,9 +394,18 @@ class NavigationEngine @Inject constructor(
             )
         }
 
+        // 電車ナビで乗る駅に着いたら乗車中にする（音楽は止めない）
+        if (s.phase == TripPhase.WALK_TO_STATION) {
+            val station = s.destination?.point
+            if (progress.remainingM <= STATION_ARRIVED_M || (station != null && point.distanceTo(station) <= STATION_ARRIVED_M)) {
+                enterRiding()
+                vibrateOnce()
+                return
+            }
+        }
         // 目的地 300 m 以内: 到着予告＋フェードアウト（ルートが 300 m より長い場合）
         val total = currentTracker.totalM
-        if (!s.arrivalNoticed && total > ARRIVAL_NOTICE_M && progress.remainingM <= ARRIVAL_NOTICE_M) {
+        if (s.phase != TripPhase.WALK_TO_STATION && !s.arrivalNoticed && total > ARRIVAL_NOTICE_M && progress.remainingM <= ARRIVAL_NOTICE_M) {
             _state.update { it.copy(arrivalNoticed = true, message = "まもなく目的地です（残り ${progress.remainingM.roundToInt()} m）") }
             vibrateOnce()
             scope.launch { fadeOutAndStopMusic() }
@@ -251,6 +427,8 @@ class NavigationEngine @Inject constructor(
     private fun onTick() {
         val s = _state.value
         if (!s.active || s.arrived) return
+        // 乗車中はテンポを合わせない（地下では GPS が途切れるのも普通なので警告しない）
+        if (s.phase == TripPhase.RIDING) return
         val now = SystemClock.elapsedRealtime()
         val lost = now - lastFixAtMs > GPS_LOST_MS
         if (lost) learner?.breakSegment()
@@ -332,6 +510,16 @@ class NavigationEngine @Inject constructor(
         const val WARNING_SHOW_MS = 8_000L
         const val ARRIVAL_NOTICE_M = 300.0
         const val ARRIVED_M = 30.0
+        /** 乗る駅に着いたとみなす距離（駅の位置はホームの中心なので少し広め） */
+        const val STATION_ARRIVED_M = 60.0
+        /** 降りる駅の近くとみなす距離 */
+        const val ALIGHT_RADIUS_M = 250.0
+        /** これより遅ければ電車は止まっている（約 14 km/h） */
+        const val ALIGHT_MAX_SPEED_MPS = 4f
+        /** 降りる駅の近くで止まった位置がこの回数続いたら降りたとみなす */
+        const val ALIGHT_FIXES = 3
+        /** 乗車中の選曲テンポ（駅まで歩かずに乗車から始めたとき） */
+        const val RIDING_DEFAULT_BPM = 110.0
         const val FADE_MS = 8_000L
         const val SPEED_ALPHA = 0.3
     }

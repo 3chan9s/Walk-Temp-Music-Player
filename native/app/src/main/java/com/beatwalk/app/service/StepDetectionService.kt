@@ -21,6 +21,7 @@ import com.beatwalk.app.MainActivity
 import com.beatwalk.app.R
 import com.beatwalk.app.data.spotify.SpotifyPlayerController
 import com.beatwalk.app.domain.WalkSessionEngine
+import com.beatwalk.app.domain.nav.TripPhase
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -73,6 +74,12 @@ class StepDetectionService : LifecycleService() {
             combine(engine.state, player.nowPlaying, navigation.state) { s, np, nav ->
                 when {
                     // ナビ中は残り距離と必要テンポを表示（音楽を止めた後も到着まで続ける）
+                    // 電車ナビの乗車中は降りる駅を表示
+                    nav.active && nav.phase == TripPhase.RIDING -> {
+                        val title = "乗車中・" + (nav.destination?.name ?: "") +
+                            (nav.trip?.lastRide?.endMs?.let { " " + formatClock(it) + " 着" } ?: "")
+                        Triple(title, np?.let { "${it.name} — ${it.artist}" } ?: "", true)
+                    }
                     nav.active && !nav.arrived -> {
                         val remaining = nav.progress?.remainingM ?: nav.route?.distanceM
                         val title = "ナビ中" + (remaining?.let { "・残り " + formatDistance(it) } ?: "") +
@@ -116,6 +123,11 @@ class StepDetectionService : LifecycleService() {
 
     private fun hasPermission(permission: String) =
         ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
+
+    private fun formatClock(epochMs: Long): String {
+        val t = java.time.Instant.ofEpochMilli(epochMs).atZone(java.time.ZoneId.systemDefault())
+        return "%d:%02d".format(t.hour, t.minute)
+    }
 
     private fun formatDistance(m: Double) = if (m >= 1000) "%.1f km".format(m / 1000) else "${m.toInt()} m"
 

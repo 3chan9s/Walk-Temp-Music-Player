@@ -36,6 +36,8 @@ interface NominatimApi {
         @Query("bounded") bounded: Int? = null,
         /** 1 なら店舗名（branch）などの追加情報も返す */
         @Query("extratags") extratags: Int = 1,
+        /** 1 なら名前の言語別・番号（ref）も返す（駅の出入口番号に使う） */
+        @Query("namedetails") namedetails: Int? = null,
     ): List<NominatimPlaceDto>
 
     @GET("reverse")
@@ -56,6 +58,8 @@ data class NominatimPlaceDto(
     @SerialName("display_name") val displayName: String? = null,
     /** 追加情報。チェーン店の店舗名は "branch"（例: セブン-イレブンの「新宿駅靖国通り」） */
     val extratags: Map<String, String?>? = null,
+    /** namedetails=1 のとき: name, name:ja, ref など */
+    val namedetails: Map<String, String?>? = null,
 )
 
 class NominatimPlaceSearch @Inject constructor(

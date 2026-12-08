@@ -8,6 +8,11 @@ import com.beatwalk.app.data.calibration.GpsAccuracyMonitor
 import com.beatwalk.app.data.nav.Place
 import com.beatwalk.app.data.nav.PlaceSearchRepository
 import com.beatwalk.app.data.nav.RouteRepository
+import com.beatwalk.app.data.nav.StationExit
+import com.beatwalk.app.data.nav.StationExitRepository
+import com.beatwalk.app.data.nav.TransitItinerary
+import com.beatwalk.app.data.nav.TransitRouteRepository
+import com.beatwalk.app.domain.nav.TransitTrip
 import com.beatwalk.app.data.nav.WalkingRoute
 import com.beatwalk.app.domain.nav.GeoPoint
 import com.beatwalk.app.domain.nav.NavigationEngine
@@ -53,7 +58,20 @@ data class NavSetupUiState(
     /** 到着までの残り時間（秒） */
     val remainingSec: Double? = null,
     val error: String? = null,
-)
+    /** 目的地を決定し、行き方（徒歩・電車）を選ぶ段階か */
+    val confirmed: Boolean = false,
+    /** true: 電車を使う / false: 徒歩だけ */
+    val transit: Boolean = false,
+    val itineraries: List<TransitItinerary> = emptyList(),
+    val selectedItinerary: Int? = null,
+    val transitLoading: Boolean = false,
+    /** 降りる駅の出口のうち、目的地にいちばん近いもの */
+    val exit: StationExit? = null,
+    /** 乗る駅まで歩く区間の必要ペース（発車時刻に間に合う速さ） */
+    val stationPlan: PacePlan? = null,
+) {
+    val itinerary: TransitItinerary? get() = selectedItinerary?.let { itineraries.getOrNull(it) }
+}
 
 /**
  * ナビゲーション設定画面（S-04）。仕様書 §4.2.1
@@ -68,6 +86,8 @@ class NavSetupViewModel @Inject constructor(
     private val gps: GpsAccuracyMonitor,
     private val calibration: CalibrationRepository,
     private val navigation: NavigationEngine,
+    private val transitRoutes: TransitRouteRepository,
+    private val stationExits: StationExitRepository,
 ) : ViewModel() {
 
     /** すでにナビ中なら設定画面ではなくナビ画面を開く */
@@ -81,6 +101,8 @@ class NavSetupViewModel @Inject constructor(
 
     private var gpsJob: Job? = null
     private var routeJob: Job? = null
+    private var transitJob: Job? = null
+    private var exitJob: Job? = null
 
     init {
         startGps()
@@ -149,13 +171,23 @@ class NavSetupViewModel @Inject constructor(
 
     /** 検索結果から選ぶ。ほかの候補と見比べられるよう、一覧は残す */
     fun selectPlace(place: Place) {
-        _state.update { it.copy(destination = place) }
+        _state.update { it.copy(destination = place, itineraries = emptyList(), selectedItinerary = null, exit = null) }
         fetchRoute()
     }
 
+    /** 目的地を決定して、行き方（徒歩・電車）を選ぶ段階に進む */
+    fun confirmDestination() {
+        if (_state.value.destination == null) return
+        _state.update { it.copy(confirmed = true, error = null) }
+        if (_state.value.transit && _state.value.itineraries.isEmpty()) fetchItineraries()
+    }
+
+    /** 目的地を選び直す（検索結果は残っている） */
+    fun changeDestination() = _state.update { it.copy(confirmed = false, error = null) }
+
     /** 地図をタップした地点を目的地にする。名前はあとから住所検索で埋める */
     fun selectPoint(point: GeoPoint) {
-        _state.update { it.copy(destination = Place("地図で選んだ地点", null, point)) }
+        _state.update { it.copy(destination = Place("地図で選んだ地点", null, point), itineraries = emptyList(), selectedItinerary = null, exit = null) }
         fetchRoute()
         viewModelScope.launch {
             val named = places.reverse(point) ?: return@launch
@@ -175,14 +207,84 @@ class NavSetupViewModel @Inject constructor(
         if (at <= now) at += ONE_DAY_MS
         _state.update { it.copy(arrivalAtMs = at) }
         recomputePlan()
+        // 電車は到着希望時刻に間に合う便を探し直す
+        if (_state.value.transit && _state.value.confirmed) fetchItineraries()
+    }
+
+    /** 徒歩だけ／電車を使う を切り替える */
+    fun setTransit(on: Boolean) {
+        if (_state.value.transit == on) return
+        _state.update { it.copy(transit = on, error = null) }
+        if (on && _state.value.confirmed && _state.value.itineraries.isEmpty()) fetchItineraries()
+    }
+
+    /** 電車ルートの候補を選ぶ */
+    fun selectItinerary(index: Int) {
+        _state.update { it.copy(selectedItinerary = index, exit = null) }
+        recomputePlan()
+        fetchExit()
+    }
+
+    fun retryTransit() = fetchItineraries()
+
+    /**
+     * 電車ルートを検索する。到着希望時刻が決まっていればそれまでに着く便、なければ今から出発する便。
+     * 検索は目的地・到着希望時刻を決めたとき・切り替えたときだけ（Transitous の利用条件: 少量の利用）
+     */
+    private fun fetchItineraries() {
+        val dest = _state.value.destination ?: return
+        val from = _state.value.myLocation ?: run {
+            _state.update { it.copy(error = "現在地を取得中です。GPS の測位を待ってから目的地を選び直してください") }
+            return
+        }
+        transitJob?.cancel()
+        exitJob?.cancel()
+        transitJob = viewModelScope.launch {
+            _state.update { it.copy(transitLoading = true, itineraries = emptyList(), selectedItinerary = null, exit = null, error = null) }
+            try {
+                val arrival = _state.value.arrivalAtMs
+                val found = transitRoutes.plan(from, dest.point, arrival ?: System.currentTimeMillis(), arriveBy = arrival != null)
+                    // 到着希望時刻に間に合う便は、なるべく遅く出発する（待ち時間が短い）ものから
+                    .let { list -> if (arrival != null) list.sortedByDescending { it.startMs } else list }
+                    .take(MAX_ITINERARIES)
+                _state.update { it.copy(itineraries = found, selectedItinerary = if (found.isEmpty()) null else 0) }
+                recomputePlan()
+                fetchExit()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _state.update { it.copy(error = e.toUserMessage()) }
+            } finally {
+                _state.update { it.copy(transitLoading = false) }
+            }
+        }
+    }
+
+    /** 降りる駅の出口のうち、目的地にいちばん近いものを探す */
+    private fun fetchExit() {
+        val s = _state.value
+        val station = s.itinerary?.rides?.lastOrNull()?.to?.point ?: return
+        val dest = s.destination?.point ?: return
+        exitJob?.cancel()
+        exitJob = viewModelScope.launch {
+            val exit = runCatching { stationExits.exitsNear(station) }.getOrNull()
+                ?.minByOrNull { it.point.distanceTo(dest) }
+            _state.update { if (it.itinerary?.rides?.lastOrNull()?.to?.point == station) it.copy(exit = exit) else it }
+        }
     }
 
     fun clearError() = _state.update { it.copy(error = null) }
 
     /** ナビを開始できるか（目的地・ルート・到着希望時刻がそろい、時刻を過ぎていない） */
-    fun canStart(s: NavSetupUiState): Boolean =
+    fun canStart(s: NavSetupUiState): Boolean = if (s.transit) {
+        val itinerary = s.itinerary
+        s.destination != null && itinerary != null && !s.transitLoading &&
+            // 最初の電車がまだ出ていない
+            itinerary.rides.first().startMs > System.currentTimeMillis() - START_GRACE_MS
+    } else {
         s.destination != null && s.route != null && s.arrivalAtMs != null && s.plan != null &&
             s.plan.advice != PaceAdvice.OVERDUE && !s.routing
+    }
 
     /**
      * ナビを開始する。必要 BPM を選曲テンポにしてから再生を始め、
@@ -191,6 +293,17 @@ class NavSetupViewModel @Inject constructor(
     fun startNavigation(): Boolean {
         val s = _state.value
         if (!canStart(s)) return false
+        val calibrated = s.strideM.takeIf { s.strideSource == StrideSource.CALIBRATION }
+        if (s.transit) {
+            val itinerary = s.itinerary!!
+            navigation.startTransit(
+                TransitTrip(itinerary, s.destination!!, s.arrivalAtMs ?: itinerary.endMs, s.exit),
+                s.strideM,
+                calibratedStride = calibrated,
+            )
+            StepDetectionService.start(context)
+            return true
+        }
         navigation.start(
             s.destination!!, s.route!!, s.arrivalAtMs!!, s.strideM,
             calibratedStride = s.strideM.takeIf { s.strideSource == StrideSource.CALIBRATION },
@@ -226,6 +339,7 @@ class NavSetupViewModel @Inject constructor(
     }
 
     private fun recomputePlan() {
+        recomputeStationPlan()
         val s = _state.value
         val arrival = s.arrivalAtMs
         val route = s.route
@@ -238,7 +352,22 @@ class NavSetupViewModel @Inject constructor(
         _state.update { it.copy(plan = plan, remainingSec = remainingSec) }
     }
 
+    /** 乗る駅まで、発車時刻（の少し前）に間に合うための必要ペース */
+    private fun recomputeStationPlan() {
+        val s = _state.value
+        val itinerary = s.itinerary
+        val walk = itinerary?.walkBefore
+        val plan = if (itinerary == null || walk == null) null else {
+            val boardBy = itinerary.rides.first().startMs - TransitTrip.BOARDING_MARGIN_MS
+            PacePlanner.plan(walk.distanceM, (boardBy - System.currentTimeMillis()) / 1000.0, s.strideM)
+        }
+        _state.update { it.copy(stationPlan = plan) }
+    }
+
     private companion object {
+        const val MAX_ITINERARIES = 4
+        /** 発車時刻を少し過ぎても（電車の遅れを見込んで）開始できる */
+        const val START_GRACE_MS = 60_000L
         const val REFRESH_MS = 15_000L
         const val ONE_DAY_MS = 24 * 60 * 60 * 1000L
     }

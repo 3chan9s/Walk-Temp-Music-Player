@@ -65,6 +65,12 @@ class NavViewModel @Inject constructor(
 
     fun clearMessage() = navigation.clearMessage()
 
+    /** 電車ナビ: 乗る駅に着いた */
+    fun boarded() = navigation.boardedManually()
+
+    /** 電車ナビ: 電車を降りた */
+    fun alighted() = navigation.alightedManually()
+
     /** ナビを終了（音楽も止める） */
     fun stop() = navigation.stop()
 }

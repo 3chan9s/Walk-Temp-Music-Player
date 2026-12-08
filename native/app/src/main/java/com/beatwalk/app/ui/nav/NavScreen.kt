@@ -57,6 +57,12 @@ import com.beatwalk.app.domain.nav.NavState
 import com.beatwalk.app.domain.nav.PaceAdvice
 import com.beatwalk.app.domain.nav.PaceLevel
 import com.beatwalk.app.domain.nav.StrideUpdate
+import com.beatwalk.app.domain.nav.TripPhase
+import com.beatwalk.app.domain.nav.stationName
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.filled.Train
 import androidx.compose.ui.text.style.TextAlign
 import com.beatwalk.app.ui.nav.map.NavMap
 import com.beatwalk.app.ui.theme.PaceRed
@@ -140,14 +146,27 @@ fun NavScreen(onClose: () -> Unit, onOpenPlayer: () -> Unit, vm: NavViewModel = 
         }
 
         // 下部: 進捗・残り・ペースゲージ・到着予想・ミニプレイヤー
-        BottomPanel(
-            ui = ui,
-            onPlayPause = vm::playPause,
-            onNext = vm::next,
-            onOpenPlayer = onOpenPlayer,
-            onEnd = { confirmEnd = true },
-            modifier = Modifier.align(Alignment.BottomCenter),
-        )
+        if (nav.phase == TripPhase.RIDING) {
+            RidingPanel(
+                ui = ui,
+                onAlighted = vm::alighted,
+                onPlayPause = vm::playPause,
+                onNext = vm::next,
+                onOpenPlayer = onOpenPlayer,
+                onEnd = { confirmEnd = true },
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
+        } else {
+            BottomPanel(
+                ui = ui,
+                onBoarded = vm::boarded,
+                onPlayPause = vm::playPause,
+                onNext = vm::next,
+                onOpenPlayer = onOpenPlayer,
+                onEnd = { confirmEnd = true },
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
+        }
 
         if (nav.arrived) {
             ArrivedCard(nav.strideUpdate, onClose = {
@@ -205,6 +224,7 @@ private fun Banner(text: String, color: Color) {
 @Composable
 private fun BottomPanel(
     ui: NavUiState,
+    onBoarded: () -> Unit,
     onPlayPause: () -> Unit,
     onNext: () -> Unit,
     onOpenPlayer: () -> Unit,
@@ -237,10 +257,34 @@ private fun BottomPanel(
             Text("  ${((progress?.fraction ?: 0.0) * 100).roundToInt()}%", fontFamily = FontFamily.Monospace)
         }
 
+        // 電車ナビ: 乗る電車・出る出口
+        val trip = nav.trip
+        if (trip != null && nav.phase == TripPhase.WALK_TO_STATION) {
+            val first = trip.firstRide
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.Train, null, Modifier.size(20.dp), tint = SpotifyGreen)
+                Text(
+                    "  ${stationName(cleanName(first.from.name))} ${transitClock(first.startMs)} 発" + (first.headsign?.let { "（${cleanName(it)} 行き）" } ?: ""),
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                TextButton(onClick = onBoarded) { Text("駅に着いた") }
+            }
+        }
+        if (trip != null && nav.phase == TripPhase.WALK_TO_DESTINATION && trip.exit != null) {
+            Text("${stationName(cleanName(trip.lastRide.to.name))} の ${trip.exit.label}から", style = MaterialTheme.typography.bodyMedium)
+        }
+
         // 残り距離 / 到着希望まで / 到着予想
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Stat("残り", formatDistance(remainingM))
-            Stat("到着希望 ${formatClock(nav.arrivalAtMs)}", if (remainingSec > 0) "あと ${formatMinutes(remainingSec)}" else "過ぎています")
+            Stat(
+                (if (nav.phase == TripPhase.WALK_TO_STATION) "駅に着く目標 " else "到着希望 ") + formatClock(nav.arrivalAtMs),
+                if (remainingSec > 0) "あと ${formatMinutes(remainingSec)}" else "過ぎています",
+            )
             Stat("このペースだと", nav.etaAtMs?.let { formatClock(it) + " 着" } ?: "--")
         }
 
@@ -250,6 +294,55 @@ private fun BottomPanel(
         // ミニプレイヤー（タップで再生画面）
         MiniPlayer(ui, onPlayPause, onNext, onOpenPlayer)
 
+        OutlinedButton(onClick = onEnd, modifier = Modifier.fillMaxWidth()) { Text("ナビを終了", color = PaceRed) }
+    }
+}
+
+/** 乗車中: ルートの流れ・降りる駅・出口と、ミニプレイヤー（テンポ連動なし） */
+@Composable
+private fun RidingPanel(
+    ui: NavUiState,
+    onAlighted: () -> Unit,
+    onPlayPause: () -> Unit,
+    onNext: () -> Unit,
+    onOpenPlayer: () -> Unit,
+    onEnd: () -> Unit,
+    modifier: Modifier,
+) {
+    val trip = ui.nav.trip ?: return
+    val last = trip.lastRide
+    Column(
+        modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
+            .navigationBarsPadding()
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text("乗車中", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(
+            "${stationName(cleanName(last.to.name))}で降りる（${transitClock(last.endMs)} 着）",
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+        )
+        trip.exit?.let { Text("${it.label}から出ると目的地に近いです", style = MaterialTheme.typography.bodyMedium, color = SpotifyGreen) }
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(max = 200.dp)
+                .verticalScroll(rememberScrollState()),
+        ) {
+            ItinerarySteps(trip.itinerary, trip.exit)
+        }
+        Text(
+            "降りる駅の近くで止まると、自動で目的地までのナビに切り替わります",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Button(onClick = onAlighted, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = SpotifyGreen)) {
+            Text("電車を降りた")
+        }
+        MiniPlayer(ui, onPlayPause, onNext, onOpenPlayer)
         OutlinedButton(onClick = onEnd, modifier = Modifier.fillMaxWidth()) { Text("ナビを終了", color = PaceRed) }
     }
 }

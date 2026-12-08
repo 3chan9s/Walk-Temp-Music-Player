@@ -24,10 +24,16 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AssistChip
 import kotlin.math.ceil
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.DirectionsWalk
 import androidx.compose.material.icons.filled.Place
+import androidx.compose.material.icons.filled.Train
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -48,6 +54,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.activity.compose.BackHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -90,20 +98,31 @@ fun NavSetupScreen(onBack: () -> Unit, onStarted: () -> Unit, vm: NavSetupViewMo
         if (!granted) launcher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
     }
 
-    Scaffold(topBar = { BackTopBar("ナビゲーション設定", onBack) }) { padding ->
+    // 2 段階: ① 目的地を選んで「ここに決定」 → ② 行き方（徒歩・電車）と到着時刻を選んで「ナビを開始」
+    BackHandler(enabled = ui.confirmed) { vm.changeDestination() }
+    Scaffold(
+        topBar = {
+            BackTopBar(
+                title = if (ui.confirmed) "行き方を選ぶ" else "目的地を選ぶ",
+                onBack = { if (ui.confirmed) vm.changeDestination() else onBack() },
+            )
+        },
+    ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
-            SearchBar(ui, vm)
-            if (ui.results.isNotEmpty()) {
-                SearchResultsList(ui.results, ui.destination, onSelect = vm::selectPlace, onClose = vm::clearResults, from = ui.myLocation)
+            if (!ui.confirmed) {
+                SearchBar(ui, vm)
+                if (ui.results.isNotEmpty()) {
+                    SearchResultsList(ui.results, ui.destination, onSelect = vm::selectPlace, onClose = vm::clearResults, from = ui.myLocation)
+                }
             }
             Box(Modifier.fillMaxWidth().weight(1f)) {
                 NavMap(
                     modifier = Modifier.fillMaxSize(),
                     myLocation = ui.myLocation,
                     destination = ui.destination?.point,
-                    route = ui.route?.points.orEmpty(),
-                    onTap = vm::selectPoint,
-                    candidates = ui.results.map { it.point },
+                    route = if (ui.confirmed && ui.transit) ui.itinerary?.allPoints.orEmpty() else ui.route?.points.orEmpty(),
+                    onTap = if (ui.confirmed) null else vm::selectPoint,
+                    candidates = if (ui.confirmed) emptyList() else ui.results.map { it.point },
                     onCandidateTap = { i -> ui.results.getOrNull(i)?.let(vm::selectPlace) },
                 )
                 MapHint(
@@ -125,15 +144,21 @@ fun NavSetupScreen(onBack: () -> Unit, onStarted: () -> Unit, vm: NavSetupViewMo
                         .padding(horizontal = 4.dp),
                 )
             }
-            BottomPanel(ui, vm, onPickTime = { showTimePicker = true }, onStart = { if (vm.startNavigation()) onStarted() })
+            if (ui.confirmed) {
+                PlanPanel(ui, vm, onPickTime = { showTimePicker = true }, onStart = { if (vm.startNavigation()) onStarted() })
+            } else {
+                DestinationPanel(ui, vm)
+            }
         }
     }
 
     if (showTimePicker) {
         ArrivalTimeSheet(
-            // 未設定なら「ふつうに歩いた所要時間」後を初期値にする
-            initialMs = ui.arrivalAtMs ?: (System.currentTimeMillis() + ((ui.route?.durationSec ?: 1800.0) * 1000).toLong()),
-            normalWalkSec = ui.route?.durationSec,
+            // 未設定なら「ふつうに歩いた所要時間」後（電車なら選んだ便の到着時刻）を初期値にする
+            initialMs = ui.arrivalAtMs
+                ?: (if (ui.transit) ui.itinerary?.endMs else null)
+                ?: (System.currentTimeMillis() + ((ui.route?.durationSec ?: 1800.0) * 1000).toLong()),
+            normalWalkSec = if (ui.transit) null else ui.route?.durationSec,
             onDismiss = { showTimePicker = false },
             onConfirm = { h, m ->
                 vm.setArrival(h, m)
@@ -182,96 +207,200 @@ private fun MapHint(text: String?) {
     )
 }
 
+/** ① 目的地の確認（住所・名前・徒歩の道のり）と「ここに決定」 */
 @Composable
-private fun BottomPanel(ui: NavSetupUiState, vm: NavSetupViewModel, onPickTime: () -> Unit, onStart: () -> Unit) {
+private fun DestinationPanel(ui: NavSetupUiState, vm: NavSetupViewModel) {
+    val dest = ui.destination ?: return
     Column(
         Modifier
             .fillMaxWidth()
-            .heightIn(max = 340.dp)
             .background(MaterialTheme.colorScheme.surfaceContainer)
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+            .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        // 目的地とルート
-        val dest = ui.destination
-        if (dest == null) {
-            Text("目的地が未設定です", color = MaterialTheme.colorScheme.onSurfaceVariant)
-        } else {
-            // 住所を先に、その下に場所の名前
-            dest.address?.let {
-                Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        // 住所を先に、その下に場所の名前
+        dest.address?.let {
+            Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+        Text(dest.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        WalkRouteLine(ui)
+        Button(
+            onClick = vm::confirmDestination,
+            colors = ButtonDefaults.buttonColors(containerColor = SpotifyGreen, contentColor = androidx.compose.ui.graphics.Color.Black),
+            modifier = Modifier.fillMaxWidth().padding(top = 4.dp).height(52.dp),
+        ) { Text("ここに決定", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) }
+    }
+}
+
+@Composable
+private fun WalkRouteLine(ui: NavSetupUiState) {
+    when {
+        ui.routing -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+            Text("徒歩ルートを検索中…", style = MaterialTheme.typography.bodySmall)
+        }
+        ui.route != null -> Text(
+            "徒歩 ${formatDistance(ui.route.distanceM)}（ふつうに歩いて約 ${(ui.route.durationSec / 60).roundToInt()} 分）",
+            style = MaterialTheme.typography.bodyMedium,
+        )
+    }
+}
+
+/** ② 行き方（徒歩・電車）と到着希望時刻を選んで「ナビを開始」 */
+@Composable
+private fun PlanPanel(ui: NavSetupUiState, vm: NavSetupViewModel, onPickTime: () -> Unit, onStart: () -> Unit) {
+    // 地図が隠れすぎないよう画面の半分まで。「ナビを開始」は下に固定し、その上だけをスクロールする
+    val maxHeight = (LocalConfiguration.current.screenHeightDp * 0.5f).dp
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(max = maxHeight)
+            .background(MaterialTheme.colorScheme.surfaceContainer),
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .weight(1f, fill = false)
+                .verticalScroll(rememberScrollState())
+                .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            // 目的地（タップで選び直し）
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.Place, null, Modifier.size(18.dp), tint = SpotifyGreen)
+                Text(
+                    ui.destination?.name.orEmpty(),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).padding(start = 4.dp),
+                )
+                TextButton(onClick = vm::changeDestination) { Text("変更") }
             }
-            Text(dest.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            when {
-                ui.routing -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                    Text("徒歩ルートを検索中…", style = MaterialTheme.typography.bodySmall)
-                }
-                ui.route != null -> Text(
-                    "徒歩ルート ${formatDistance(ui.route.distanceM)}（ふつうに歩いて約 ${(ui.route.durationSec / 60).roundToInt()} 分）",
-                    style = MaterialTheme.typography.bodyMedium,
+
+            // 徒歩だけ／電車を使う
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                SegmentedButton(
+                    selected = !ui.transit,
+                    onClick = { vm.setTransit(false) },
+                    shape = SegmentedButtonDefaults.itemShape(0, 2),
+                    icon = { Icon(Icons.AutoMirrored.Filled.DirectionsWalk, null, Modifier.size(18.dp)) },
+                ) { Text("徒歩") }
+                SegmentedButton(
+                    selected = ui.transit,
+                    onClick = { vm.setTransit(true) },
+                    shape = SegmentedButtonDefaults.itemShape(1, 2),
+                    icon = { Icon(Icons.Filled.Train, null, Modifier.size(18.dp)) },
+                ) { Text("電車") }
+            }
+
+            if (!ui.transit) WalkRouteLine(ui)
+
+            // 到着希望時刻
+            OutlinedButton(onClick = onPickTime, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Filled.Schedule, null, Modifier.size(18.dp))
+                Text(
+                    ui.arrivalAtMs?.let { "  到着希望 ${formatClock(it)}" + (ui.remainingSec?.let { s -> "（あと ${formatMinutes(s)}）" } ?: "") }
+                        ?: if (ui.transit) "  到着希望時刻（未設定なら今から出発）" else "  到着希望時刻を選ぶ",
                 )
             }
-        }
 
-        // 到着希望時刻
-        OutlinedButton(onClick = onPickTime, modifier = Modifier.fillMaxWidth()) {
-            Icon(Icons.Filled.Schedule, null, Modifier.size(18.dp))
-            Text(
-                ui.arrivalAtMs?.let { "  到着希望 ${formatClock(it)}" + (ui.remainingSec?.let { s -> "（あと ${formatMinutes(s)}）" } ?: "") }
-                    ?: "  到着希望時刻を選ぶ",
-            )
-        }
+            if (ui.transit) TransitSection(ui, vm) else WalkPacePreview(ui)
 
-        // 必要ペースのプレビュー
-        val plan = ui.plan
-        if (plan != null) {
-            HorizontalDivider()
-            when (plan.advice) {
-                PaceAdvice.OVERDUE -> Text("到着希望時刻を過ぎています。時刻を選び直してください", color = PaceRed)
-                else -> {
-                    Text(
-                        "必要テンポ ${plan.requiredBpm.roundToInt()} BPM",
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = when (plan.advice) {
-                            PaceAdvice.OK -> SpotifyGreen
-                            PaceAdvice.EARLY -> PaceYellow
-                            else -> PaceRed
-                        },
-                    )
-                    Text("必要な速さ 分速 ${plan.requiredSpeedMpm.roundToInt()} m", style = MaterialTheme.typography.bodyMedium)
-                    when (plan.advice) {
-                        PaceAdvice.EARLY -> Text("ゆっくり歩いても早く到着します（60 BPM の曲を流します）", color = PaceYellow, style = MaterialTheme.typography.bodySmall)
-                        PaceAdvice.TOO_FAST -> Text("徒歩での到着は困難です（160 BPM を超えます）。到着時刻を遅らせてください", color = PaceRed, style = MaterialTheme.typography.bodySmall)
-                        else -> Unit
+            ui.error?.let { message ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(message, color = PaceRed, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                    if (ui.transit) {
+                        if (ui.itineraries.isEmpty() && !ui.transitLoading) {
+                            TextButton(onClick = vm::retryTransit) { Text("再試行") }
+                        }
+                    } else if (ui.route == null && !ui.routing) {
+                        TextButton(onClick = vm::retryRoute) { Text("再試行") }
                     }
                 }
             }
-            Text(
-                "歩幅 ${"%.1f".format(ui.strideM * 100)} cm（" + when (ui.strideSource) {
-                    StrideSource.CALIBRATION -> "キャリブレーションの値"
-                    StrideSource.HEIGHT -> "身長から推定。キャリブレーションで測るとより正確です"
-                    StrideSource.DEFAULT -> "仮の値。キャリブレーションで測ると正確になります"
-                } + "）",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
         }
+        // 必要なものがそろったら出す（押せないボタンは出さない）
+        if (vm.canStart(ui)) {
+            Button(
+                onClick = onStart,
+                colors = ButtonDefaults.buttonColors(containerColor = SpotifyGreen, contentColor = androidx.compose.ui.graphics.Color.Black),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, bottom = 12.dp, top = 4.dp)
+                    .height(52.dp),
+            ) { Text("ナビを開始", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) }
+        }
+    }
+}
 
-        ui.error?.let { message ->
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(message, color = PaceRed, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                if (ui.destination != null && ui.route == null && !ui.routing) {
-                    TextButton(onClick = vm::retryRoute) { Text("再試行") }
-                }
+/** 徒歩: 必要ペースのプレビュー */
+@Composable
+private fun WalkPacePreview(ui: NavSetupUiState) {
+    val plan = ui.plan ?: return
+    HorizontalDivider()
+    when (plan.advice) {
+        PaceAdvice.OVERDUE -> Text("到着希望時刻を過ぎています。時刻を選び直してください", color = PaceRed)
+        else -> {
+            Text(
+                "必要テンポ ${plan.requiredBpm.roundToInt()} BPM",
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                color = when (plan.advice) {
+                    PaceAdvice.OK -> SpotifyGreen
+                    PaceAdvice.EARLY -> PaceYellow
+                    else -> PaceRed
+                },
+            )
+            Text("必要な速さ 分速 ${plan.requiredSpeedMpm.roundToInt()} m", style = MaterialTheme.typography.bodyMedium)
+            when (plan.advice) {
+                PaceAdvice.EARLY -> Text("ゆっくり歩いても早く到着します（60 BPM の曲を流します）", color = PaceYellow, style = MaterialTheme.typography.bodySmall)
+                PaceAdvice.TOO_FAST -> Text("徒歩での到着は困難です（160 BPM を超えます）。到着時刻を遅らせてください", color = PaceRed, style = MaterialTheme.typography.bodySmall)
+                else -> Unit
             }
         }
+    }
+    Text(
+        "歩幅 ${"%.1f".format(ui.strideM * 100)} cm（" + when (ui.strideSource) {
+            StrideSource.CALIBRATION -> "キャリブレーションの値"
+            StrideSource.HEIGHT -> "身長から推定。キャリブレーションで測るとより正確です"
+            StrideSource.DEFAULT -> "仮の値。キャリブレーションで測ると正確になります"
+        } + "）",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
 
-        // 目的地・ルート・到着希望時刻がそろったら出す（足りないものは上の表示・ボタンで分かるので、押せないボタンは出さない）
-        if (vm.canStart(ui)) {
-            Button(onClick = onStart, modifier = Modifier.fillMaxWidth()) { Text("ナビを開始") }
+/** 電車ルートの候補と、選んだ便の詳しい流れ */
+@Composable
+private fun TransitSection(ui: NavSetupUiState, vm: NavSetupViewModel) {
+    if (ui.destination == null) return
+    when {
+        ui.transitLoading -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+            Text("電車のルートを検索中…", style = MaterialTheme.typography.bodySmall)
+        }
+        ui.itineraries.isNotEmpty() -> {
+            ItineraryList(ui.itineraries, ui.selectedItinerary, vm::selectItinerary)
+            ui.itinerary?.let { itinerary ->
+                HorizontalDivider()
+                val sp = ui.stationPlan
+                val note = when {
+                    sp == null -> null
+                    sp.advice == PaceAdvice.OVERDUE -> "この電車には間に合いません。別の便を選んでください"
+                    sp.advice == PaceAdvice.TOO_FAST -> "歩いては間に合いません（160 BPM を超えます）"
+                    sp.advice == PaceAdvice.EARLY -> "ゆっくり歩いても間に合います（60 BPM）"
+                    else -> "発車に間に合うテンポ ${sp.requiredBpm.roundToInt()} BPM"
+                }
+                ItinerarySteps(itinerary, ui.exit, walkBeforeNote = note)
+                Text(
+                    "電車に乗っている間は、テンポに関係なく音楽を流します",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                TransitAttribution()
+            }
         }
     }
 }

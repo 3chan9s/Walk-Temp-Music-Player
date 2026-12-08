@@ -3,10 +3,15 @@ package com.beatwalk.app.di
 import com.beatwalk.app.BuildConfig
 import com.beatwalk.app.data.nav.PlaceSearchRepository
 import com.beatwalk.app.data.nav.RouteRepository
+import com.beatwalk.app.data.nav.StationExitRepository
+import com.beatwalk.app.data.nav.TransitRouteRepository
 import com.beatwalk.app.data.nav.osm.NominatimApi
 import com.beatwalk.app.data.nav.osm.NominatimPlaceSearch
+import com.beatwalk.app.data.nav.osm.NominatimStationExits
 import com.beatwalk.app.data.nav.osm.OsrmApi
 import com.beatwalk.app.data.nav.osm.OsrmRouteRepository
+import com.beatwalk.app.data.nav.osm.TransitousApi
+import com.beatwalk.app.data.nav.osm.TransitousRouteRepository
 import dagger.Binds
 import dagger.Module
 import dagger.Provides
@@ -40,6 +45,12 @@ abstract class NavModule {
     @Binds
     abstract fun bindRoute(impl: OsrmRouteRepository): RouteRepository
 
+    @Binds
+    abstract fun bindTransit(impl: TransitousRouteRepository): TransitRouteRepository
+
+    @Binds
+    abstract fun bindStationExits(impl: NominatimStationExits): StationExitRepository
+
     companion object {
         /** アプリ名とバージョンだけを含む（個人情報は入れない） */
         val USER_AGENT = "BeatWalk/${BuildConfig.VERSION_NAME} (Android; ${BuildConfig.APPLICATION_ID})"
@@ -70,5 +81,14 @@ abstract class NavModule {
             .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
             .build()
             .create(OsrmApi::class.java)
+
+        @Provides
+        @Singleton
+        fun provideTransitousApi(@OsmHttpClient client: OkHttpClient, json: Json): TransitousApi = Retrofit.Builder()
+            .baseUrl("https://api.transitous.org/")
+            .client(client)
+            .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
+            .build()
+            .create(TransitousApi::class.java)
     }
 }
