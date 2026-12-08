@@ -98,7 +98,13 @@ internal fun RouteSelectStep(ui: CalibrationUiState, vm: CalibrationViewModel, m
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            ui.destination?.let { Text(it.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            ui.destination?.let { dest ->
+                // 住所を先に、その下に場所の名前
+                dest.address?.let {
+                    Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+                Text(dest.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
             val route = ui.route
             when {
                 ui.routing -> Text("ルートを検索中…", style = MaterialTheme.typography.bodyMedium)

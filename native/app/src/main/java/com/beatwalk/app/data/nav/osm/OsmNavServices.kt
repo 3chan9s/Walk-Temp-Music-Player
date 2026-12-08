@@ -1,5 +1,6 @@
 package com.beatwalk.app.data.nav.osm
 
+import com.beatwalk.app.data.nav.AddressFormat
 import com.beatwalk.app.data.nav.Place
 import com.beatwalk.app.data.nav.PlaceSearchRepository
 import com.beatwalk.app.data.nav.RouteNotFoundException
@@ -33,6 +34,8 @@ interface NominatimApi {
         @Query("viewbox") viewbox: String? = null,
         /** 1 なら viewbox の範囲内だけを返す */
         @Query("bounded") bounded: Int? = null,
+        /** 1 なら店舗名（branch）などの追加情報も返す */
+        @Query("extratags") extratags: Int = 1,
     ): List<NominatimPlaceDto>
 
     @GET("reverse")
@@ -51,6 +54,8 @@ data class NominatimPlaceDto(
     val lon: String? = null,
     val name: String? = null,
     @SerialName("display_name") val displayName: String? = null,
+    /** 追加情報。チェーン店の店舗名は "branch"（例: セブン-イレブンの「新宿駅靖国通り」） */
+    val extratags: Map<String, String?>? = null,
 )
 
 class NominatimPlaceSearch @Inject constructor(
@@ -58,30 +63,45 @@ class NominatimPlaceSearch @Inject constructor(
 ) : PlaceSearchRepository {
 
     /**
-     * 現在地が分かっていれば、まず周辺（約 10 km 四方）に絞って探し、近い順に並べる。
-     * 周辺に見つからなければ範囲を絞らずに探す（このときも近い順）。
+     * 現在地が分かっていれば、現在地の周りを狭い範囲から順に広げて探し、近い順に並べる。
+     *
+     * Nominatim は範囲内の候補を近い順ではなく決まった件数だけ返すので、「コンビニ」のように
+     * 候補が多い言葉を広い範囲で探すと、すぐ近くの店が件数からこぼれる。そこで約 400 m → 1.5 km → 5 km と
+     * 範囲を広げ、十分な件数が集まったところで止める。どこにもなければ範囲を絞らずに探す。
      */
     override suspend fun search(query: String, near: GeoPoint?): List<Place> {
         if (near == null) return api.search(query).mapNotNull { it.toPlace() }
-        val viewbox = String.format(
-            Locale.US, "%.4f,%.4f,%.4f,%.4f",
-            near.longitude - NEAR_DEG, near.latitude + NEAR_DEG, near.longitude + NEAR_DEG, near.latitude - NEAR_DEG,
-        )
-        var found = api.search(query, limit = NEAR_LIMIT, viewbox = viewbox, bounded = 1).mapNotNull { it.toPlace() }
-        if (found.isEmpty()) {
-            delay(NOMINATIM_INTERVAL_MS) // Nominatim の利用規約: 1 秒に 1 回まで
-            found = api.search(query, viewbox = viewbox).mapNotNull { it.toPlace() }
+        val found = LinkedHashMap<GeoPoint, Place>()
+        for ((i, deg) in SEARCH_RINGS_DEG.withIndex()) {
+            if (i > 0) delay(NOMINATIM_INTERVAL_MS) // Nominatim の利用規約: 1 秒に 1 回まで
+            api.search(query, limit = NEAR_LIMIT, viewbox = viewbox(near, deg), bounded = 1)
+                .mapNotNull { it.toPlace() }
+                .forEach { found.putIfAbsent(it.point, it) }
+            if (found.size >= ENOUGH_RESULTS) break
         }
-        return found.sortedBy { it.point.distanceTo(near) }
+        if (found.isEmpty()) {
+            delay(NOMINATIM_INTERVAL_MS)
+            api.search(query, viewbox = viewbox(near, SEARCH_RINGS_DEG.last())).mapNotNull { it.toPlace() }
+                .forEach { found.putIfAbsent(it.point, it) }
+        }
+        return found.values.sortedBy { it.point.distanceTo(near) }
     }
+
+    private fun viewbox(center: GeoPoint, deg: Double) = String.format(
+        Locale.US, "%.4f,%.4f,%.4f,%.4f",
+        center.longitude - deg, center.latitude + deg, center.longitude + deg, center.latitude - deg,
+    )
 
     override suspend fun reverse(point: GeoPoint): Place? =
         runCatching { api.reverse(point.latitude, point.longitude).toPlace() }.getOrNull()
 
     private companion object {
-        /** 周辺検索の範囲（緯度経度 ± この度数。約 5 km） */
-        const val NEAR_DEG = 0.05
-        const val NEAR_LIMIT = 20
+        /** 周辺検索の範囲（緯度経度 ± この度数）。約 400 m → 1.5 km → 5 km と広げる */
+        val SEARCH_RINGS_DEG = listOf(0.004, 0.015, 0.05)
+        /** Nominatim が 1 回に返す最大件数 */
+        const val NEAR_LIMIT = 40
+        /** これだけ集まったら範囲を広げない */
+        const val ENOUGH_RESULTS = 10
         const val NOMINATIM_INTERVAL_MS = 1_100L
     }
 
@@ -89,8 +109,12 @@ class NominatimPlaceSearch @Inject constructor(
         val latitude = lat?.toDoubleOrNull() ?: return null
         val longitude = lon?.toDoubleOrNull() ?: return null
         val display = displayName.orEmpty()
-        val title = name?.takeIf { it.isNotBlank() } ?: display.substringBefore(",").ifBlank { "地点" }
-        return Place(title, display.takeIf { it.isNotBlank() && it != title }, GeoPoint(latitude, longitude))
+        val baseName = name?.takeIf { it.isNotBlank() } ?: display.substringBefore(",").ifBlank { "地点" }
+        // チェーン店は店舗名を付ける: 「セブン-イレブン 新宿駅靖国通り店」
+        val branch = extratags?.get("branch")?.trim()?.takeIf { it.isNotEmpty() }
+        val title = if (branch == null) baseName else "$baseName ${if (branch.endsWith("店")) branch else branch + "店"}"
+        // 住所は日本式の並び（〒・都道府県から）に直す
+        return Place(title, AddressFormat.japanese(display, baseName), GeoPoint(latitude, longitude))
     }
 }
 

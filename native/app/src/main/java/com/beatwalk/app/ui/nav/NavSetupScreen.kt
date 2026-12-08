@@ -198,10 +198,11 @@ private fun BottomPanel(ui: NavSetupUiState, vm: NavSetupViewModel, onPickTime: 
         if (dest == null) {
             Text("目的地が未設定です", color = MaterialTheme.colorScheme.onSurfaceVariant)
         } else {
-            Text(dest.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            // 住所を先に、その下に場所の名前
             dest.address?.let {
-                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
+            Text(dest.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             when {
                 ui.routing -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
@@ -268,17 +269,9 @@ private fun BottomPanel(ui: NavSetupUiState, vm: NavSetupViewModel, onPickTime: 
             }
         }
 
-        val ready = vm.canStart(ui)
-        Button(onClick = onStart, enabled = ready, modifier = Modifier.fillMaxWidth()) {
-            Text(
-                when {
-                    ready -> "ナビを開始"
-                    ui.destination == null -> "目的地を選んでください"
-                    ui.route == null -> "ルートを取得中…"
-                    ui.arrivalAtMs == null -> "到着希望時刻を選んでください"
-                    else -> "到着希望時刻を選び直してください"
-                },
-            )
+        // 目的地・ルート・到着希望時刻がそろったら出す（足りないものは上の表示・ボタンで分かるので、押せないボタンは出さない）
+        if (vm.canStart(ui)) {
+            Button(onClick = onStart, modifier = Modifier.fillMaxWidth()) { Text("ナビを開始") }
         }
     }
 }
