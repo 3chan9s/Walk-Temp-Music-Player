@@ -9,7 +9,9 @@ import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import com.beatwalk.app.data.calibration.BriskTempoRepository
 import com.beatwalk.app.data.calibration.CalibrationRepository
+import com.beatwalk.app.domain.CadenceEstimator
 import com.beatwalk.app.data.calibration.GpsAccuracyMonitor
 import com.beatwalk.app.data.nav.Place
 import com.beatwalk.app.data.nav.RouteRepository
@@ -41,6 +43,8 @@ import kotlin.math.roundToInt
 
 data class NavState(
     val active: Boolean = false,
+    /** その人の早歩きのテンポ。必要 BPM がこれを超えると「徒歩での到着は困難」 */
+    val briskBpm: Int = CadenceEstimator.MAX_BPM,
     val destination: Place? = null,
     val route: WalkingRoute? = null,
     /** 到着希望時刻（epoch ms） */
@@ -130,6 +134,7 @@ class NavigationEngine @Inject constructor(
     private val walk: WalkSessionEngine,
     private val sensors: SensorRepository,
     private val calibration: CalibrationRepository,
+    private val briskTempo: BriskTempoRepository,
     @ApplicationScope private val scope: CoroutineScope,
 ) {
     private val _state = MutableStateFlow(NavState())
@@ -211,6 +216,13 @@ class NavigationEngine @Inject constructor(
         stopJobs()
         learner = StrideLearner(calibratedStride)
         alightFixes = 0
+        // 早歩きのテンポを読み込んだら、必要 BPM の判定をやり直す
+        scope.launch {
+            val brisk = briskTempo.briskBpm().first
+            _state.update { it.copy(briskBpm = brisk) }
+            val s = _state.value
+            if (s.active && s.phase != TripPhase.RIDING) s.route?.let { recomputePlan(s.progress?.remainingM ?: it.distanceM) }
+        }
         locationJob = scope.launch {
             gps.approximateLocations().catch { }.collect { onLocation(it) }
         }
@@ -445,7 +457,7 @@ class NavigationEngine @Inject constructor(
         lastPlanAtMs = SystemClock.elapsedRealtime()
         val s = _state.value
         val remainingSec = (s.arrivalAtMs - System.currentTimeMillis()) / 1000.0
-        val plan = PacePlanner.plan(remainingM, remainingSec, s.strideM)
+        val plan = PacePlanner.plan(remainingM, remainingSec, s.strideM, s.briskBpm.toDouble())
         _state.update { it.copy(plan = plan) }
         if (!s.arrivalNoticed) walk.setTargetBpm(plan.playbackBpm)
     }

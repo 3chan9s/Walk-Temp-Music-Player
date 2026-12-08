@@ -203,7 +203,7 @@ private fun Banners(nav: NavState) {
         nav.gpsLost -> Banner("GPS 信号がありません。ナビを一時停止しています", PaceRed)
         nav.paceWarning -> Banner("ペースが足りません。テンポを上げて歩きましょう", PaceRed)
         plan?.advice == PaceAdvice.OVERDUE -> Banner("到着希望時刻を過ぎています", PaceRed)
-        plan?.advice == PaceAdvice.TOO_FAST -> Banner("徒歩での到着は困難です（必要 ${plan.requiredBpm.roundToInt()} BPM）", PaceRed)
+        plan?.advice == PaceAdvice.TOO_FAST -> Banner("徒歩での到着は困難です（必要 ${plan.requiredBpm.roundToInt()} BPM・あなたの早歩き ${nav.briskBpm} BPM）", PaceRed)
         plan?.advice == PaceAdvice.EARLY -> Banner("早く到着します。ゆっくり歩いて大丈夫です（60 BPM）", PaceYellow)
     }
     nav.message?.let { Banner(it, MaterialTheme.colorScheme.secondary) }

@@ -2,7 +2,9 @@ package com.beatwalk.app.data.nav.osm
 
 import com.beatwalk.app.data.nav.AddressFormat
 import com.beatwalk.app.data.nav.Place
+import com.beatwalk.app.data.nav.PlaceQueryRelaxer
 import com.beatwalk.app.data.nav.PlaceSearchRepository
+import com.beatwalk.app.data.nav.PlaceSearchResult
 import com.beatwalk.app.data.nav.RouteNotFoundException
 import com.beatwalk.app.data.nav.RouteRepository
 import com.beatwalk.app.data.nav.WalkingRoute
@@ -73,7 +75,46 @@ class NominatimPlaceSearch @Inject constructor(
      * 候補が多い言葉を広い範囲で探すと、すぐ近くの店が件数からこぼれる。そこで約 400 m → 1.5 km → 5 km と
      * 範囲を広げ、十分な件数が集まったところで止める。どこにもなければ範囲を絞らずに探す。
      */
-    override suspend fun search(query: String, near: GeoPoint?): List<Place> {
+    override suspend fun search(query: String, near: GeoPoint?): PlaceSearchResult {
+        val exact = searchExact(query, near)
+        if (exact.isNotEmpty()) return PlaceSearchResult(exact)
+        // 見つからなければ、言い換えた言葉で探す
+        var fallback: PlaceSearchResult? = null
+        var requests = 0
+        for (candidate in PlaceQueryRelaxer.candidates(query)) {
+            if (requests >= MAX_RELAXED_REQUESTS) break
+            delay(NOMINATIM_INTERVAL_MS)
+            requests++
+            val found = LinkedHashMap<GeoPoint, Place>()
+            api.search(candidate.query, limit = NEAR_LIMIT, viewbox = near?.let { viewbox(it, SEARCH_RINGS_DEG.last()) })
+                .mapNotNull { it.toPlace() }.forEach { found.putIfAbsent(it.point, it) }
+            if (candidate.rest.isEmpty()) {
+                // すべての言葉で探せた: そのまま出す
+                if (found.isNotEmpty()) return PlaceSearchResult(sortNear(found.values, near), relaxedQuery = candidate.query)
+                continue
+            }
+            // 言葉を外して探したとき: 外した言葉が店舗名・住所に入っている場所が、探している場所。
+            // 遠い場所は近くを優先した検索の件数からこぼれるので、範囲を決めずにも探す
+            // （例:「スターバックス ロースタリー」→「スターバックス」で、店舗名「リザーブ ロースタリー」の店）
+            if (found.isNotEmpty() && requests < MAX_RELAXED_REQUESTS) {
+                delay(NOMINATIM_INTERVAL_MS)
+                requests++
+                api.search(candidate.query, limit = NEAR_LIMIT).mapNotNull { it.toPlace() }.forEach { found.putIfAbsent(it.point, it) }
+            }
+            val matches = found.values.filter { PlaceQueryRelaxer.containsAll("${it.name} ${it.address.orEmpty()}", candidate.rest) }
+            if (matches.isNotEmpty()) return PlaceSearchResult(sortNear(matches, near))
+            // 当てはまる場所がなければ、外した言葉の場所でも近いものを候補として取っておく
+            if (fallback == null && found.isNotEmpty()) {
+                fallback = PlaceSearchResult(sortNear(found.values, near), relaxedQuery = candidate.query)
+            }
+        }
+        return fallback ?: PlaceSearchResult(emptyList())
+    }
+
+    private fun sortNear(places: Collection<Place>, near: GeoPoint?): List<Place> =
+        near?.let { n -> places.sortedBy { it.point.distanceTo(n) } } ?: places.toList()
+
+    private suspend fun searchExact(query: String, near: GeoPoint?): List<Place> {
         if (near == null) return api.search(query).mapNotNull { it.toPlace() }
         val found = LinkedHashMap<GeoPoint, Place>()
         for ((i, deg) in SEARCH_RINGS_DEG.withIndex()) {
@@ -107,6 +148,8 @@ class NominatimPlaceSearch @Inject constructor(
         /** これだけ集まったら範囲を広げない */
         const val ENOUGH_RESULTS = 10
         const val NOMINATIM_INTERVAL_MS = 1_100L
+        /** 言い換えの検索は合わせてこの回数まで（1 回の検索が長くなりすぎない・少量の利用） */
+        const val MAX_RELAXED_REQUESTS = 5
     }
 
     private fun NominatimPlaceDto.toPlace(): Place? {

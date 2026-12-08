@@ -10,6 +10,12 @@ data class Place(
     val point: GeoPoint,
 )
 
+/**
+ * 場所の検索結果。
+ * @param relaxedQuery 入力した言葉では見つからず、言い換えた言葉（[PlaceQueryRelaxer]）で見つけたときのその言葉
+ */
+data class PlaceSearchResult(val places: List<Place>, val relaxedQuery: String? = null)
+
 /** 徒歩ルート */
 data class WalkingRoute(
     /** ルートの折れ線（出発地 → 目的地） */
@@ -28,7 +34,7 @@ data class WalkingRoute(
  */
 interface PlaceSearchRepository {
     /** @param near 近い順に優先したい地点（現在地）。なければ null */
-    suspend fun search(query: String, near: GeoPoint?): List<Place>
+    suspend fun search(query: String, near: GeoPoint?): PlaceSearchResult
 
     /** 地図をタップした地点の名前・住所（取得できなければ null） */
     suspend fun reverse(point: GeoPoint): Place?

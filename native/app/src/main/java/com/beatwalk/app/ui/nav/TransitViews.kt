@@ -64,35 +64,77 @@ fun ItineraryList(
                     .clickable { onSelect(i) }
                     .padding(horizontal = 12.dp, vertical = 8.dp),
             ) {
-                // 大きく: 電車の発車時刻 → 目的地に着く時刻
+                // いちばん上: 歩き出す時刻（＝出発時刻）
+                val walk = it.walkBefore
+                val hurry = hurryBpm(it)
+                if (walk != null) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.DirectionsWalk, null, Modifier.size(20.dp),
+                            tint = if (hurry != null) HURRY_COLOR else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (hurry != null) {
+                            Text(
+                                " 今すぐ早歩き ${hurry} BPM で間に合う",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = HURRY_COLOR,
+                            )
+                            Text(
+                                "（普通に歩くと ${minutes(walk.endMs - walk.startMs)} 分）",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        } else {
+                            Text(
+                                " ${transitClock(walk.startMs)} 歩き出す",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                "（駅まで徒歩 ${minutes(walk.endMs - walk.startMs)} 分）",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+                // 大きく: 電車の発車 → 電車の到着（降りる駅）
                 val first = it.rides.firstOrNull()
+                val last = it.rides.lastOrNull()
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Filled.Train, null, Modifier.size(20.dp), tint = lineColor(first?.color))
                     Text(
-                        " 電車 ${first?.let { r -> transitClock(r.startMs) } ?: "--"} 発",
+                        " ${first?.let { r -> transitClock(r.startMs) } ?: "--"} 発 → ${last?.let { r -> transitClock(r.endMs) } ?: "--"} 着",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                     )
-                    Text(
-                        "  →  目的地 ${transitClock(it.endMs)} 着",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                    )
+                    if (first != null && last != null) {
+                        Text(
+                          "（電車 ${minutes(last.endMs - first.startMs)} 分）",
+                          style = MaterialTheme.typography.bodySmall,
+                          color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
-                // 小さく: 歩き出す時刻（＝出発時刻）と内訳
-                val walk = it.walkBefore
-                val hurry = hurryBpm(it)
-                if (walk != null && hurry != null) {
-                    Text(
-                        "今すぐ早歩き ${hurry} BPM で間に合う（普通に歩くと ${minutes(walk.endMs - walk.startMs)} 分）",
-                        style = MaterialTheme.typography.bodySmall,
-                        fontWeight = FontWeight.Bold,
-                        color = HURRY_COLOR,
-                    )
+                // 降りてから歩く時間と、目的地に着く時刻
+                if (last != null) {
+                    val walkAfterMin = minutes(it.endMs - last.endMs)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.AutoMirrored.Filled.DirectionsWalk, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            if (walkAfterMin > 0) " 降りて徒歩 ${walkAfterMin} 分 → " else " 駅が目的地 → ",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        Text(
+                            "目的地 ${transitClock(it.endMs)} 着",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
                 }
                 Text(
-                    (if (walk != null && hurry == null) "歩き出す ${transitClock(walk.startMs)}（駅まで徒歩 ${minutes(walk.endMs - walk.startMs)} 分）・"
-                    else "") + "乗換 ${it.transfers} 回・全体 ${minutes(it.endMs - it.startMs)} 分",
+                    "乗換 ${it.transfers} 回・全体 ${minutes(it.endMs - it.startMs)} 分",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

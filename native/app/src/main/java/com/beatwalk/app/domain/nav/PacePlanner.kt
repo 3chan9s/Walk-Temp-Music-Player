@@ -4,11 +4,11 @@ import com.beatwalk.app.domain.CadenceEstimator
 
 /** 必要テンポの判定結果。仕様書 §4.2.3 */
 enum class PaceAdvice {
-    /** 60〜160 BPM の範囲で間に合う */
+    /** 60 BPM〜その人の早歩きのテンポの範囲で間に合う */
     OK,
     /** 必要 BPM が 60 未満: 「早く到着します」と通知し、60 BPM で再生 */
     EARLY,
-    /** 必要 BPM が 160 超: 「徒歩での到着は困難です」と警告 */
+    /** 必要 BPM がその人の早歩きのテンポ（最大 160）超: 「徒歩での到着は困難です」と警告 */
     TOO_FAST,
     /** 到着希望時刻を過ぎている */
     OVERDUE,
@@ -53,7 +53,7 @@ object PacePlanner {
         else -> DEFAULT_STRIDE_M
     }
 
-    /** @param maxBpm これを超えると TOO_FAST（電車に間に合うかの判定では、その人の早歩きのテンポ） */
+    /** @param maxBpm これを超えると TOO_FAST（その人の早歩きのテンポ） */
     fun plan(remainingM: Double, remainingSec: Double, strideM: Double, maxBpm: Double = CadenceEstimator.MAX_BPM.toDouble()): PacePlan {
         if (remainingSec <= 0) {
             return PacePlan(Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY, CadenceEstimator.MAX_BPM.toDouble(), PaceAdvice.OVERDUE)

@@ -48,6 +48,10 @@ data class NavSetupUiState(
     val query: String = "",
     val searching: Boolean = false,
     val results: List<Place> = emptyList(),
+    /** 入力した言葉では見つからず、言い換えた言葉で見つけた（その言葉） */
+    val relaxedQuery: String? = null,
+    /** どうしても見つからなかった言葉（「見つかりませんでした」を出す） */
+    val notFoundQuery: String? = null,
     val destination: Place? = null,
     val route: WalkingRoute? = null,
     val routing: Boolean = false,
@@ -159,20 +163,26 @@ class NavSetupViewModel @Inject constructor(
         }
     }
 
-    fun setQuery(text: String) = _state.update { it.copy(query = text) }
+    fun setQuery(text: String) = _state.update { it.copy(query = text, notFoundQuery = null) }
 
     /** 検索結果の一覧を閉じる */
-    fun clearResults() = _state.update { it.copy(results = emptyList()) }
+    fun clearResults() = _state.update { it.copy(results = emptyList(), relaxedQuery = null, notFoundQuery = null) }
 
     /** 住所・施設名で検索（ボタン押下時だけ呼ぶ：Nominatim の利用規約） */
     fun search() {
         val q = _state.value.query.trim()
         if (q.isEmpty() || _state.value.searching) return
         viewModelScope.launch {
-            _state.update { it.copy(searching = true, error = null) }
+            _state.update { it.copy(searching = true, error = null, notFoundQuery = null) }
             try {
-                val found = places.search(q, _state.value.myLocation)
-                _state.update { it.copy(results = found, error = if (found.isEmpty()) "見つかりませんでした" else null) }
+                val result = places.search(q, _state.value.myLocation)
+                _state.update {
+                    it.copy(
+                        results = result.places,
+                        relaxedQuery = result.relaxedQuery,
+                        notFoundQuery = if (result.places.isEmpty()) q else null,
+                    )
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -257,7 +267,7 @@ class NavSetupViewModel @Inject constructor(
             _state.update { it.copy(transitLoading = true, itineraries = emptyList(), selectedItinerary = null, exit = null, missedArrival = false, error = null) }
             try {
                 val arrival = _state.value.arrivalAtMs
-                // 早歩き（160 BPM まで）でも発車に間に合わない便は出さない
+                // その人の早歩きのテンポでも発車に間に合わない便は出さない
                 fun notPast(list: List<TransitItinerary>) = list.filter { catchable(it) }
                 var missed = false
                 var found = if (arrival != null) {
@@ -376,7 +386,7 @@ class NavSetupViewModel @Inject constructor(
             return
         }
         val remainingSec = (arrival - System.currentTimeMillis()) / 1000.0
-        val plan = route?.let { PacePlanner.plan(it.distanceM, remainingSec, s.strideM) }
+        val plan = route?.let { PacePlanner.plan(it.distanceM, remainingSec, s.strideM, s.briskBpm.toDouble()) }
         _state.update { it.copy(plan = plan, remainingSec = remainingSec) }
     }
 

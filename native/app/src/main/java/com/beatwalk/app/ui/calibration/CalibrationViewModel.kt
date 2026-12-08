@@ -215,8 +215,18 @@ class CalibrationViewModel @Inject constructor(
         viewModelScope.launch {
             _state.update { it.copy(searching = true, routeError = null) }
             try {
-                val found = places.search(q, _state.value.myLocation)
-                _state.update { it.copy(results = found, routeError = if (found.isEmpty()) "見つかりませんでした" else null) }
+                val result = places.search(q, _state.value.myLocation)
+                val found = result.places
+                _state.update {
+                    it.copy(
+                        results = found,
+                        routeError = when {
+                            found.isEmpty() -> "「$q」に当てはまる場所が見つかりませんでした。言葉を短くするか、地図をタップして選んでください"
+                            result.relaxedQuery != null -> "「$q」に一致する場所がないため、「${result.relaxedQuery}」で見つかった近い場所を出しています"
+                            else -> null
+                        },
+                    )
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

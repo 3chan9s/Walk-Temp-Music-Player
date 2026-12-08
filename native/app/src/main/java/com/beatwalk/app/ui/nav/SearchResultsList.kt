@@ -42,8 +42,19 @@ fun SearchResultsList(
     onClose: () -> Unit,
     /** 現在地（分かれば各候補までの直線距離を出す） */
     from: GeoPoint? = null,
+    /** 一覧の上に出す説明（言い換えた言葉で見つけたときなど） */
+    note: String? = null,
 ) {
     Column(Modifier.fillMaxWidth()) {
+        note?.let {
+            Text(
+                it,
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.SemiBold,
+                color = Color(0xFFE8833A),
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
+            )
+        }
         Row(
             Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically,

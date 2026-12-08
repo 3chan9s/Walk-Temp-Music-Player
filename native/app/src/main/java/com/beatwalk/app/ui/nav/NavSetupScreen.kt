@@ -112,7 +112,15 @@ fun NavSetupScreen(onBack: () -> Unit, onStarted: () -> Unit, vm: NavSetupViewMo
             if (!ui.confirmed) {
                 SearchBar(ui, vm)
                 if (ui.results.isNotEmpty()) {
-                    SearchResultsList(ui.results, ui.destination, onSelect = vm::selectPlace, onClose = vm::clearResults, from = ui.myLocation)
+                    SearchResultsList(
+                        ui.results, ui.destination, onSelect = vm::selectPlace, onClose = vm::clearResults, from = ui.myLocation,
+                        note = ui.relaxedQuery?.let { "「${ui.query.trim()}」に一致する場所がないため、「$it」で見つかった近い場所を出しています" },
+                    )
+                }
+                ui.notFoundQuery?.let { NotFoundCard(it, onClose = vm::clearResults) }
+                // 検索の通信エラーなど
+                if (ui.destination == null) ui.error?.let {
+                    Text(it, color = PaceRed, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp))
                 }
             }
             Box(Modifier.fillMaxWidth().weight(1f)) {
@@ -193,6 +201,34 @@ private fun SearchBar(ui: NavSetupUiState, vm: NavSetupViewModel) {
         },
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
     )
+}
+
+/** どうしても見つからなかったとき */
+@Composable
+private fun NotFoundCard(query: String, onClose: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 4.dp)
+            .background(MaterialTheme.colorScheme.errorContainer, RoundedCornerShape(10.dp))
+            .padding(start = 12.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                "「$query」に当てはまる場所が見つかりませんでした",
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onErrorContainer,
+            )
+            Text(
+                "言葉を短くする・駅名や施設名で探す・地図をタップして選ぶ、を試してください",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onErrorContainer,
+            )
+        }
+        TextButton(onClick = onClose) { Text("閉じる") }
+    }
 }
 
 @Composable
@@ -357,7 +393,7 @@ private fun WalkPacePreview(ui: NavSetupUiState) {
             Text("必要な速さ 分速 ${plan.requiredSpeedMpm.roundToInt()} m", style = MaterialTheme.typography.bodyMedium)
             when (plan.advice) {
                 PaceAdvice.EARLY -> Text("ゆっくり歩いても早く到着します（60 BPM の曲を流します）", color = PaceYellow, style = MaterialTheme.typography.bodySmall)
-                PaceAdvice.TOO_FAST -> Text("徒歩での到着は困難です（160 BPM を超えます）。到着時刻を遅らせてください", color = PaceRed, style = MaterialTheme.typography.bodySmall)
+                PaceAdvice.TOO_FAST -> Text("徒歩での到着は困難です（あなたの早歩き ${ui.briskBpm} BPM を超えます）。到着時刻を遅らせてください", color = PaceRed, style = MaterialTheme.typography.bodySmall)
                 else -> Unit
             }
         }
