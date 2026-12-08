@@ -45,7 +45,13 @@ import kotlin.math.roundToInt
 
 /** 電車ルートの候補一覧（タップで選ぶ） */
 @Composable
-fun ItineraryList(itineraries: List<TransitItinerary>, selected: Int?, onSelect: (Int) -> Unit) {
+fun ItineraryList(
+    itineraries: List<TransitItinerary>,
+    selected: Int?,
+    onSelect: (Int) -> Unit,
+    /** 普通に歩くと間に合わない便なら、間に合う早歩きのテンポ（BPM） */
+    hurryBpm: (TransitItinerary) -> Int? = { null },
+) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         itineraries.forEachIndexed { i, it ->
             val isSelected = i == selected
@@ -58,18 +64,38 @@ fun ItineraryList(itineraries: List<TransitItinerary>, selected: Int?, onSelect:
                     .clickable { onSelect(i) }
                     .padding(horizontal = 12.dp, vertical = 8.dp),
             ) {
+                // 大きく: 電車の発車時刻 → 目的地に着く時刻
+                val first = it.rides.firstOrNull()
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Filled.Train, null, Modifier.size(20.dp), tint = lineColor(first?.color))
                     Text(
-                        "${transitClock(it.startMs)} → ${transitClock(it.endMs)}",
+                        " 電車 ${first?.let { r -> transitClock(r.startMs) } ?: "--"} 発",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
-                        "  ${minutes(it.endMs - it.startMs)} 分・乗換 ${it.transfers} 回・徒歩 ${walkMinutes(it)} 分",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        "  →  目的地 ${transitClock(it.endMs)} 着",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
                     )
                 }
+                // 小さく: 歩き出す時刻（＝出発時刻）と内訳
+                val walk = it.walkBefore
+                val hurry = hurryBpm(it)
+                if (walk != null && hurry != null) {
+                    Text(
+                        "今すぐ早歩き ${hurry} BPM で間に合う（普通に歩くと ${minutes(walk.endMs - walk.startMs)} 分）",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Bold,
+                        color = HURRY_COLOR,
+                    )
+                }
+                Text(
+                    (if (walk != null && hurry == null) "歩き出す ${transitClock(walk.startMs)}（駅まで徒歩 ${minutes(walk.endMs - walk.startMs)} 分）・"
+                    else "") + "乗換 ${it.transfers} 回・全体 ${minutes(it.endMs - it.startMs)} 分",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 // 所要時間の内訳（徒歩は灰色、電車は路線の色）
                 LegColorStrip(it, Modifier.padding(vertical = 4.dp))
                 // 乗る駅 → 乗換駅 → 降りる駅
@@ -104,7 +130,7 @@ fun ItinerarySteps(itinerary: TransitItinerary, exit: StationExit?, walkBeforeNo
                             val walk = itinerary.walkBefore ?: leg
                             StepRow(
                                 Icons.AutoMirrored.Filled.DirectionsWalk,
-                                "${stationName(cleanName(walk.to.name))} まで歩く（${distance(walk.distanceM)}）",
+                                (if (walk.startMs < System.currentTimeMillis()) "今すぐ歩き出す → " else "${transitClock(walk.startMs)} 歩き出す → ") + "${stationName(cleanName(walk.to.name))} まで（${distance(walk.distanceM)}・${minutes(walk.endMs - walk.startMs)} 分）",
                                 walkBeforeNote,
                             )
                         }
@@ -117,7 +143,7 @@ fun ItinerarySteps(itinerary: TransitItinerary, exit: StationExit?, walkBeforeNo
                                     if (exit == null) "駅の案内板で目的地の方向の出口を確認してください" else "目的地にいちばん近い出口（目安）",
                                 )
                                 val walk = itinerary.walkAfter ?: leg
-                                StepRow(Icons.AutoMirrored.Filled.DirectionsWalk, "目的地まで歩く（${distance(walk.distanceM)}）", null)
+                                StepRow(Icons.AutoMirrored.Filled.DirectionsWalk, "目的地まで歩く（${distance(walk.distanceM)}）", "${transitClock(walk.endMs)} 目的地に着く")
                             }
                         }
                         // 乗り換えの徒歩
@@ -138,7 +164,7 @@ fun ItinerarySteps(itinerary: TransitItinerary, exit: StationExit?, walkBeforeNo
                         }
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
-                                "${transitClock(leg.startMs)} ${stationName(cleanName(leg.from.name))} 発",
+                                "${transitClock(leg.startMs)} ${stationName(cleanName(leg.from.name))} 発車",
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.SemiBold,
                             )
@@ -192,6 +218,8 @@ fun itineraryMapLines(itinerary: TransitItinerary?, ridesOnly: Boolean = false):
     }
 
 private const val DEFAULT_LINE_RGB = 0x5C6BC0
+/** 「早歩きで間に合う」の文字色（オレンジ） */
+private val HURRY_COLOR = Color(0xFFE8833A)
 private const val WALK_LINE_RGB = 0x757575
 
 /** 路線の色（データに色がなければ青紫） */
@@ -273,7 +301,5 @@ fun transitClock(epochMs: Long): String {
 
 private fun minutes(ms: Long): Int = (ms / 60_000.0).roundToInt()
 
-private fun walkMinutes(it: TransitItinerary): Int =
-    minutes(it.legs.filterIsInstance<TransitWalkLeg>().sumOf { w -> w.endMs - w.startMs })
 
 private fun distance(m: Double): String = if (m >= 1000) "%.1f km".format(m / 1000) else "${m.roundToInt()} m"

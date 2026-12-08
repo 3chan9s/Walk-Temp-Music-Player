@@ -53,7 +53,8 @@ object PacePlanner {
         else -> DEFAULT_STRIDE_M
     }
 
-    fun plan(remainingM: Double, remainingSec: Double, strideM: Double): PacePlan {
+    /** @param maxBpm これを超えると TOO_FAST（電車に間に合うかの判定では、その人の早歩きのテンポ） */
+    fun plan(remainingM: Double, remainingSec: Double, strideM: Double, maxBpm: Double = CadenceEstimator.MAX_BPM.toDouble()): PacePlan {
         if (remainingSec <= 0) {
             return PacePlan(Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY, CadenceEstimator.MAX_BPM.toDouble(), PaceAdvice.OVERDUE)
         }
@@ -61,7 +62,7 @@ object PacePlanner {
         val bpm = speed / strideM
         val advice = when {
             bpm < CadenceEstimator.MIN_BPM -> PaceAdvice.EARLY
-            bpm > CadenceEstimator.MAX_BPM -> PaceAdvice.TOO_FAST
+            bpm > maxBpm -> PaceAdvice.TOO_FAST
             else -> PaceAdvice.OK
         }
         return PacePlan(speed, bpm, CadenceEstimator.clampToRange(bpm), advice)

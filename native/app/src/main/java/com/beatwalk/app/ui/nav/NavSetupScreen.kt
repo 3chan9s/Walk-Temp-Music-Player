@@ -383,18 +383,43 @@ private fun TransitSection(ui: NavSetupUiState, vm: NavSetupViewModel) {
             Text("電車のルートを検索中…", style = MaterialTheme.typography.bodySmall)
         }
         ui.itineraries.isNotEmpty() -> {
-            ItineraryList(ui.itineraries, ui.selectedItinerary, vm::selectItinerary)
+            // 到着希望時刻に間に合わない: 最速で何分で着くか
+            if (ui.missedArrival) {
+                val fastest = ui.itineraries.minOf { it.endMs }
+                val mins = ((fastest - System.currentTimeMillis()) / 60_000.0).roundToInt().coerceAtLeast(0)
+                Text(
+                    "到着希望 ${ui.arrivalAtMs?.let { formatClock(it) } ?: ""} には間に合いません",
+                    color = PaceRed,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    "最速で ${mins} 分後（${transitClock(fastest)}）に目的地に着きます",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+            ItineraryList(ui.itineraries, ui.selectedItinerary, vm::selectItinerary) { itin ->
+                // 普通に歩くと間に合わない便: 早歩きのテンポ
+                if (vm.needsHurry(itin)) vm.stationPlanFor(itin)?.requiredBpm?.roundToInt() else null
+            }
             ui.itinerary?.let { itinerary ->
                 HorizontalDivider()
                 val sp = ui.stationPlan
                 val note = when {
                     sp == null -> null
                     sp.advice == PaceAdvice.OVERDUE -> "この電車には間に合いません。別の便を選んでください"
-                    sp.advice == PaceAdvice.TOO_FAST -> "歩いては間に合いません（160 BPM を超えます）"
+                    sp.advice == PaceAdvice.TOO_FAST -> "歩いては間に合いません（あなたの早歩き ${ui.briskBpm} BPM を超えます）"
                     sp.advice == PaceAdvice.EARLY -> "ゆっくり歩いても間に合います（60 BPM）"
                     else -> "発車に間に合うテンポ ${sp.requiredBpm.roundToInt()} BPM"
                 }
                 ItinerarySteps(itinerary, ui.exit, walkBeforeNote = note)
+                Text(
+                    if (ui.briskLearned) "あなたの早歩き ${ui.briskBpm} BPM までで間に合う便を出しています（歩いた記録から）"
+                    else "早歩き ${ui.briskBpm} BPM までで間に合う便を出しています（仮の値。1 分以上続けて早歩きすると、あなたのテンポを覚えます）",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 Text(
                     "電車に乗っている間は、テンポに関係なく音楽を流します",
                     style = MaterialTheme.typography.bodySmall,

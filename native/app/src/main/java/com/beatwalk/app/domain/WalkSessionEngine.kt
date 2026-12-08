@@ -2,6 +2,7 @@ package com.beatwalk.app.domain
 
 import android.content.Context
 import android.os.SystemClock
+import com.beatwalk.app.data.calibration.BriskTempoRepository
 import com.beatwalk.app.data.repository.MusicRepository
 import com.beatwalk.app.data.sensor.SensorRepository
 import com.beatwalk.app.data.sensor.SensorUnavailableException
@@ -77,7 +78,11 @@ class WalkSessionEngine @Inject constructor(
     private val music: MusicRepository,
     private val player: SpotifyPlayerController,
     @ApplicationScope private val scope: CoroutineScope,
+    private val briskTempo: BriskTempoRepository,
 ) {
+    /** 1 分以上安定して歩けたテンポから、その人の早歩きのテンポを覚える */
+    private val briskLearner = BriskTempoLearner()
+
     private val _state = MutableStateFlow(WalkSessionState())
     val state: StateFlow<WalkSessionState> = _state.asStateFlow()
 
@@ -265,6 +270,7 @@ class WalkSessionEngine @Inject constructor(
         val s = _state.value
         val now = SystemClock.elapsedRealtime()
         val walkingBpm = if (s.manualMode) null else estimator.current(now)
+        briskLearner.onSample(now, walkingBpm)?.let { briskTempo.record(it) }
         if (!s.manualMode && walkingBpm == null) _state.update { it.copy(walking = false, cadence = null) }
         if (!s.running) return@withLock
 

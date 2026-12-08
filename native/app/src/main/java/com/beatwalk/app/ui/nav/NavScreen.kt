@@ -266,7 +266,7 @@ private fun BottomPanel(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Filled.Train, null, Modifier.size(20.dp), tint = lineColor(first.color))
                 Text(
-                    "  ${stationName(cleanName(first.from.name))} ${transitClock(first.startMs)} 発" + (first.headsign?.let { "（${cleanName(it)} 行き）" } ?: ""),
+                    "  電車 ${transitClock(first.startMs)} 発車・${stationName(cleanName(first.from.name))}" + (first.headsign?.let { "（${cleanName(it)} 行き）" } ?: ""),
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f),

@@ -7,6 +7,7 @@ import com.beatwalk.app.data.calibration.CalibrationRepository
 import com.beatwalk.app.data.calibration.GpsAccuracyMonitor
 import com.beatwalk.app.data.nav.Place
 import com.beatwalk.app.data.nav.PlaceSearchRepository
+import com.beatwalk.app.data.nav.RouteNotFoundException
 import com.beatwalk.app.data.nav.RouteRepository
 import com.beatwalk.app.data.nav.StationExit
 import com.beatwalk.app.data.nav.StationExitRepository
@@ -65,10 +66,16 @@ data class NavSetupUiState(
     val itineraries: List<TransitItinerary> = emptyList(),
     val selectedItinerary: Int? = null,
     val transitLoading: Boolean = false,
+    /** 到着希望時刻に間に合う便がなく、今から出る最速の便を出している */
+    val missedArrival: Boolean = false,
     /** 降りる駅の出口のうち、目的地にいちばん近いもの */
     val exit: StationExit? = null,
     /** 乗る駅まで歩く区間の必要ペース（発車時刻に間に合う速さ） */
     val stationPlan: PacePlan? = null,
+    /** その人の早歩きのテンポ（電車に間に合うかの判定の上限） */
+    val briskBpm: Int = 132,
+    /** 早歩きのテンポが歩いた記録から覚えた値か（false なら普段のテンポからの仮の値） */
+    val briskLearned: Boolean = false,
 ) {
     val itinerary: TransitItinerary? get() = selectedItinerary?.let { itineraries.getOrNull(it) }
 }
@@ -85,6 +92,7 @@ class NavSetupViewModel @Inject constructor(
     private val routes: RouteRepository,
     private val gps: GpsAccuracyMonitor,
     private val calibration: CalibrationRepository,
+    private val briskTempo: com.beatwalk.app.data.calibration.BriskTempoRepository,
     private val navigation: NavigationEngine,
     private val transitRoutes: TransitRouteRepository,
     private val stationExits: StationExitRepository,
@@ -140,7 +148,13 @@ class NavSetupViewModel @Inject constructor(
                 height != null -> StrideSource.HEIGHT
                 else -> StrideSource.DEFAULT
             }
-            _state.update { it.copy(strideM = PacePlanner.resolveStride(calibrated, height), strideSource = source) }
+            val (brisk, learned) = briskTempo.briskBpm()
+            _state.update {
+                it.copy(
+                    strideM = PacePlanner.resolveStride(calibrated, height), strideSource = source,
+                    briskBpm = brisk, briskLearned = learned,
+                )
+            }
             recomputePlan()
         }
     }
@@ -171,7 +185,7 @@ class NavSetupViewModel @Inject constructor(
 
     /** 検索結果から選ぶ。ほかの候補と見比べられるよう、一覧は残す */
     fun selectPlace(place: Place) {
-        _state.update { it.copy(destination = place, itineraries = emptyList(), selectedItinerary = null, exit = null) }
+        _state.update { it.copy(destination = place, itineraries = emptyList(), selectedItinerary = null, exit = null, missedArrival = false) }
         fetchRoute()
     }
 
@@ -187,7 +201,7 @@ class NavSetupViewModel @Inject constructor(
 
     /** 地図をタップした地点を目的地にする。名前はあとから住所検索で埋める */
     fun selectPoint(point: GeoPoint) {
-        _state.update { it.copy(destination = Place("地図で選んだ地点", null, point), itineraries = emptyList(), selectedItinerary = null, exit = null) }
+        _state.update { it.copy(destination = Place("地図で選んだ地点", null, point), itineraries = emptyList(), selectedItinerary = null, exit = null, missedArrival = false) }
         fetchRoute()
         viewModelScope.launch {
             val named = places.reverse(point) ?: return@launch
@@ -240,14 +254,28 @@ class NavSetupViewModel @Inject constructor(
         transitJob?.cancel()
         exitJob?.cancel()
         transitJob = viewModelScope.launch {
-            _state.update { it.copy(transitLoading = true, itineraries = emptyList(), selectedItinerary = null, exit = null, error = null) }
+            _state.update { it.copy(transitLoading = true, itineraries = emptyList(), selectedItinerary = null, exit = null, missedArrival = false, error = null) }
             try {
                 val arrival = _state.value.arrivalAtMs
-                val found = transitRoutes.plan(from, dest.point, arrival ?: System.currentTimeMillis(), arriveBy = arrival != null)
+                // 早歩き（160 BPM まで）でも発車に間に合わない便は出さない
+                fun notPast(list: List<TransitItinerary>) = list.filter { catchable(it) }
+                var missed = false
+                var found = if (arrival != null) {
                     // 到着希望時刻に間に合う便は、なるべく遅く出発する（待ち時間が短い）ものから
-                    .let { list -> if (arrival != null) list.sortedByDescending { it.startMs } else list }
-                    .take(MAX_ITINERARIES)
-                _state.update { it.copy(itineraries = found, selectedItinerary = if (found.isEmpty()) null else 0) }
+                    notPast(runCatching { transitRoutes.plan(from, dest.point, arrival, arriveBy = true) }
+                        .getOrElse { if (it is RouteNotFoundException) emptyList() else throw it })
+                        .sortedByDescending { it.startMs }
+                } else emptyList()
+                if (found.isEmpty()) {
+                    // 間に合う便がない（または到着希望なし）: 今から出て最も早く着く便から
+                    missed = arrival != null
+                    // 少し前の時刻から探し、早歩きなら乗れる電車も候補に入れる
+                    found = notPast(transitRoutes.plan(from, dest.point, System.currentTimeMillis() - HURRY_LOOKBACK_MS, arriveBy = false))
+                        .sortedBy { it.endMs }
+                    if (found.isEmpty()) throw RouteNotFoundException("今から乗れる電車のルートが見つかりませんでした")
+                }
+                found = found.take(MAX_ITINERARIES)
+                _state.update { it.copy(itineraries = found, selectedItinerary = 0, missedArrival = missed) }
                 recomputePlan()
                 fetchExit()
             } catch (e: CancellationException) {
@@ -352,6 +380,29 @@ class NavSetupViewModel @Inject constructor(
         _state.update { it.copy(plan = plan, remainingSec = remainingSec) }
     }
 
+    /**
+     * 乗る駅まで、発車時刻（の少し前）に間に合うための必要ペース。
+     * 駅まで歩かない（現在地が駅）ときは null
+     */
+    fun stationPlanFor(itinerary: TransitItinerary, now: Long = System.currentTimeMillis()): PacePlan? {
+        val walk = itinerary.walkBefore ?: return null
+        val boardBy = itinerary.rides.first().startMs - TransitTrip.BOARDING_MARGIN_MS
+        val s = _state.value
+        return PacePlanner.plan(walk.distanceM, (boardBy - now) / 1000.0, s.strideM, s.briskBpm.toDouble())
+    }
+
+    /** 普通に歩くと間に合わず、急ぐ必要がある（歩き出す時刻を過ぎている） */
+    fun needsHurry(itinerary: TransitItinerary, now: Long = System.currentTimeMillis()): Boolean =
+        itinerary.walkBefore != null && itinerary.startMs < now
+
+    /** その人の早歩きのテンポまでで、発車に間に合うか */
+    private fun catchable(itinerary: TransitItinerary): Boolean {
+        val now = System.currentTimeMillis()
+        val plan = stationPlanFor(itinerary, now)
+            ?: return itinerary.rides.first().startMs >= now - DEPART_GRACE_MS
+        return plan.advice != PaceAdvice.TOO_FAST && plan.advice != PaceAdvice.OVERDUE
+    }
+
     /** 乗る駅まで、発車時刻（の少し前）に間に合うための必要ペース */
     private fun recomputeStationPlan() {
         val s = _state.value
@@ -359,7 +410,7 @@ class NavSetupViewModel @Inject constructor(
         val walk = itinerary?.walkBefore
         val plan = if (itinerary == null || walk == null) null else {
             val boardBy = itinerary.rides.first().startMs - TransitTrip.BOARDING_MARGIN_MS
-            PacePlanner.plan(walk.distanceM, (boardBy - System.currentTimeMillis()) / 1000.0, s.strideM)
+            PacePlanner.plan(walk.distanceM, (boardBy - System.currentTimeMillis()) / 1000.0, s.strideM, s.briskBpm.toDouble())
         }
         _state.update { it.copy(stationPlan = plan) }
     }
@@ -368,6 +419,10 @@ class NavSetupViewModel @Inject constructor(
         const val MAX_ITINERARIES = 4
         /** 発車時刻を少し過ぎても（電車の遅れを見込んで）開始できる */
         const val START_GRACE_MS = 60_000L
+        /** 検索結果の歩き出す時刻が、今より少し前までなら出す */
+        const val DEPART_GRACE_MS = 30_000L
+        /** 今から出る便を探すとき、この分だけ前の時刻から探す（早歩きなら乗れる便のため） */
+        const val HURRY_LOOKBACK_MS = 15 * 60_000L
         const val REFRESH_MS = 15_000L
         const val ONE_DAY_MS = 24 * 60 * 60 * 1000L
     }
