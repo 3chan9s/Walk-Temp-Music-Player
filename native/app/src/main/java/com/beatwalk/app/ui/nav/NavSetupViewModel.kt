@@ -110,6 +110,7 @@ class NavSetupViewModel @Inject constructor(
     private val briskTempo: com.beatwalk.app.data.calibration.BriskTempoRepository,
     private val navigation: NavigationEngine,
     private val transitRoutes: TransitRouteRepository,
+    private val exitAwarePlanner: com.beatwalk.app.data.nav.ExitAwareTransitPlanner,
     private val stationExits: StationExitRepository,
     private val fares: com.beatwalk.app.data.nav.FareRepository,
 ) : ViewModel() {
@@ -293,14 +294,19 @@ class NavSetupViewModel @Inject constructor(
                 } else null
                 val fromStop = onTrain?.nextStop?.stopId
                 _state.update { it.copy(onTrain = onTrain) }
+                // 歩いて駅に向かうときは、駅の出入口まで考えて探す（近い出入口がある駅も候補にする）
+                suspend fun planRoutes(time: Long, arriveBy: Boolean): List<TransitItinerary> =
+                    if (fromStop == null) exitAwarePlanner.plan(from, dest.point, time, arriveBy, _state.value.withBus)
+                    else transitRoutes.plan(from, dest.point, time, arriveBy = arriveBy, withBus = _state.value.withBus, fromStopId = fromStop)
                 // その人の早歩きのテンポでも発車に間に合わない便は出さない
                 fun notPast(list: List<TransitItinerary>) = list.filter { catchable(it) }
                 var missed = false
                 var found = if (arrival != null) {
                     // 到着希望時刻に間に合う便は、なるべく遅く出発する（待ち時間が短い）ものから
-                    notPast(runCatching { transitRoutes.plan(from, dest.point, arrival, arriveBy = true, withBus = _state.value.withBus, fromStopId = fromStop) }
+                    // 乗換・歩きの手間が同じくらいなら、遅く出発できるものから
+                    notPast(runCatching { planRoutes(arrival, arriveBy = true) }
                         .getOrElse { if (it is RouteNotFoundException) emptyList() else throw it })
-                        .sortedByDescending { it.startMs }
+                        .sortedByDescending(com.beatwalk.app.data.nav.StationAccessRanker::arriveScore)
                 } else emptyList()
                 if (found.isEmpty()) {
                     // 間に合う便がない（または到着希望なし）: 今から出て最も早く着く便から
@@ -308,8 +314,9 @@ class NavSetupViewModel @Inject constructor(
                     // 少し前の時刻から探し、早歩きなら乗れる電車も候補に入れる
                     // 乗っている電車なら、その電車が次の駅に着く時刻から探す
                     val departFrom = onTrain?.let { it.nextArrivalMs - 60_000L } ?: (System.currentTimeMillis() - HURRY_LOOKBACK_MS)
-                    found = notPast(transitRoutes.plan(from, dest.point, departFrom, arriveBy = false, withBus = _state.value.withBus, fromStopId = fromStop))
-                        .sortedBy { it.endMs }
+                    // 着く時刻が数分しか違わなければ、乗換が少ない・歩きが短いものを上に
+                    found = notPast(planRoutes(departFrom, arriveBy = false))
+                        .sortedBy(com.beatwalk.app.data.nav.StationAccessRanker::departScore)
                     if (found.isEmpty()) throw RouteNotFoundException("今から乗れる電車のルートが見つかりませんでした")
                 }
                 // 今乗っている電車のまま行けるルートを先頭に

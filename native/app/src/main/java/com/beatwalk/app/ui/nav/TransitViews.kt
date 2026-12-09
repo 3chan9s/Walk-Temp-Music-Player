@@ -119,7 +119,7 @@ fun ItineraryList(
                                 fontWeight = FontWeight.Bold,
                             )
                             Text(
-                                "（駅まで徒歩 ${minutes(walk.endMs - walk.startMs)} 分）",
+                                "（駅まで徒歩 ${minutes(walk.endMs - walk.startMs)} 分${walk.entrance?.let { e -> "・$e" } ?: ""}）",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )

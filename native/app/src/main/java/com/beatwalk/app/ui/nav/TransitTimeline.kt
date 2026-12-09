@@ -91,6 +91,7 @@ fun ItinerarySteps(
             ) { Text("現在地", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold) }
             TimelineRow(below = WALK_SEG) {
                 IconLine(Icons.AutoMirrored.Filled.DirectionsWalk, "徒歩 ${minutes(walkBefore.endMs - walkBefore.startMs)} 分（${distance(walkBefore.distanceM)}）")
+                walkBefore.entrance?.let { Note("${it}から駅に入る") }
                 walkBeforeNote?.let { Note(it) }
             }
         }

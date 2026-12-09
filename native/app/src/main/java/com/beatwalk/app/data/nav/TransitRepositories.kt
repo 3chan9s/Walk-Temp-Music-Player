@@ -30,6 +30,8 @@ data class TransitWalkLeg(
     override val points: List<GeoPoint>,
     /** 道のり（m） */
     val distanceM: Double,
+    /** 駅に入る出入口（例: 3a 出口）。分からなければ null */
+    val entrance: String? = null,
 ) : TransitLeg
 
 data class TransitRideLeg(
@@ -99,6 +101,7 @@ data class TransitItinerary(
         endMs = walks.last().endMs,
         points = walks.flatMap { it.points },
         distanceM = walks.sumOf { it.distanceM },
+        entrance = walks.last().entrance,
     )
 }
 
@@ -142,6 +145,9 @@ interface TransitRouteRepository {
         fromStopId: String? = null,
     ): List<TransitItinerary>
 
+    /** まわり（約 1 km）の電車・地下鉄の駅（路線ごと）。調べられなければ空 */
+    suspend fun stationsNear(at: GeoPoint): List<TransitStop> = emptyList()
+
     /** 今の位置・進む向きから、乗っている電車を探す（見つからなければ null） */
     suspend fun currentTrip(at: GeoPoint, bearingDeg: Float?, nowMs: Long): CurrentTrip? = null
 }
@@ -178,5 +184,6 @@ interface FareRepository {
 
 /** 駅の出入口の検索（OpenStreetMap の出入口データ。番号の付いていない駅もある） */
 interface StationExitRepository {
-    suspend fun exitsNear(station: GeoPoint): List<StationExit>
+    /** @param subwayOnly 地下鉄の出入口だけ探す（問い合わせが 1 回で済む） */
+    suspend fun exitsNear(station: GeoPoint, subwayOnly: Boolean = false): List<StationExit>
 }

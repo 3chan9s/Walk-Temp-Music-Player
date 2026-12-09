@@ -51,6 +51,13 @@ interface TransitousApi {
         @Query("language") language: String = "ja",
     ): TransitousPlanDto
 
+    /** 範囲内の駅・停留所 */
+    @GET("api/v1/map/stops")
+    suspend fun stops(
+        @Query("min") min: String,
+        @Query("max") max: String,
+    ): List<TransitousStopDto>
+
     /** 範囲内を今走っている電車の区間（駅と駅のあいだ）。乗っている電車を探すのに使う */
     @GET("api/v5/map/trips")
     suspend fun trips(
@@ -68,6 +75,17 @@ interface TransitousApi {
         const val RAIL_BUS_MODES = "RAIL,SUBWAY,TRAM,BUS"
     }
 }
+
+@Serializable
+data class TransitousStopDto(
+    val name: String = "",
+    val stopId: String? = null,
+    val lat: Double = 0.0,
+    val lon: Double = 0.0,
+    val stopCode: String? = null,
+    /** 乗り物の種類（例: SUBWAY、REGIONAL_RAIL、BUS） */
+    val modes: List<String> = emptyList(),
+)
 
 @Serializable
 data class TransitousTripRefDto(val tripId: String = "", val displayName: String? = null)
@@ -136,6 +154,17 @@ class TransitousRouteRepository @Inject constructor(
     private val api: TransitousApi,
 ) : TransitRouteRepository {
 
+    override suspend fun stationsNear(at: GeoPoint): List<TransitStop> {
+        val d = STATION_SEARCH_DEG
+        return api.stops(
+            min = String.format(Locale.US, "%.5f,%.5f", at.latitude - d, at.longitude - d),
+            max = String.format(Locale.US, "%.5f,%.5f", at.latitude + d, at.longitude + d),
+        )
+            .filter { s -> s.stopId != null && s.modes.any { it != "BUS" && it != "COACH" } }
+            .map { TransitStop(it.name, GeoPoint(it.lat, it.lon), it.stopCode?.trim()?.takeIf { c -> c.isNotEmpty() }, it.stopId) }
+            .distinctBy { it.stopId }
+    }
+
     override suspend fun currentTrip(at: GeoPoint, bearingDeg: Float?, nowMs: Long): CurrentTrip? {
         val d = TRIP_SEARCH_DEG
         val segments = api.trips(
@@ -187,6 +216,8 @@ class TransitousRouteRepository @Inject constructor(
     private companion object {
         /** 乗っている電車を探す範囲（緯度経度 ± この度数、約 1 km） */
         const val TRIP_SEARCH_DEG = 0.01
+        /** まわりの駅を探す範囲（緯度経度 ± この度数、約 1.1 km） */
+        const val STATION_SEARCH_DEG = 0.015
     }
 
     private fun latLon(p: GeoPoint) = String.format(Locale.US, "%.6f,%.6f", p.latitude, p.longitude)
@@ -253,7 +284,7 @@ class NominatimStationExits @Inject constructor(
     private val api: NominatimApi,
 ) : StationExitRepository {
 
-    override suspend fun exitsNear(station: GeoPoint): List<StationExit> {
+    override suspend fun exitsNear(station: GeoPoint, subwayOnly: Boolean): List<StationExit> {
         val d = EXIT_SEARCH_DEG
         val viewbox = String.format(
             Locale.US, "%.5f,%.5f,%.5f,%.5f",
@@ -261,7 +292,7 @@ class NominatimStationExits @Inject constructor(
         )
         // 地下鉄の出入口と、JR・私鉄の駅の出入口（北口・南口など）の両方を探す
         val found = api.search("subway_entrance", limit = 50, viewbox = viewbox, bounded = 1, namedetails = 1) +
-            runCatching {
+            if (subwayOnly) emptyList() else runCatching {
                 delay(NOMINATIM_INTERVAL_MS) // Nominatim の利用規約: 1 秒に 1 回まで
                 api.search("[railway=train_station_entrance]", limit = 50, viewbox = viewbox, bounded = 1, namedetails = 1)
             }.getOrElse { if (it is kotlinx.coroutines.CancellationException) throw it else emptyList() }
