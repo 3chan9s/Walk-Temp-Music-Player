@@ -14,6 +14,8 @@ val localProps = Properties().apply {
     if (f.exists()) f.inputStream().use { load(it) }
 }
 val spotifyClientId: String = localProps.getProperty("spotify.clientId", "")
+/** 公共交通オープンデータセンター（ODPT）のキー。運賃の表示に使う。なければ運賃は出さない */
+val odptConsumerKey: String = localProps.getProperty("odpt.consumerKey", "")
 
 android {
     namespace = "com.beatwalk.app"
@@ -28,6 +30,7 @@ android {
 
         buildConfigField("String", "SPOTIFY_CLIENT_ID", "\"$spotifyClientId\"")
         buildConfigField("String", "SPOTIFY_REDIRECT_URI", "\"beatwalk://callback\"")
+        buildConfigField("String", "ODPT_CONSUMER_KEY", "\"$odptConsumerKey\"")
         manifestPlaceholders["redirectScheme"] = "beatwalk"
         manifestPlaceholders["redirectHost"] = "callback"
     }

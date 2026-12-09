@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.ui.graphics.luminance
@@ -21,7 +22,19 @@ import androidx.compose.material.icons.automirrored.filled.DirectionsWalk
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Train
+import androidx.compose.material.icons.filled.DirectionsBus
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -51,6 +64,12 @@ fun ItineraryList(
     onSelect: (Int) -> Unit,
     /** 普通に歩くと間に合わない便なら、間に合う早歩きのテンポ（BPM） */
     hurryBpm: (TransitItinerary) -> Int? = { null },
+    /** 「詳細」を押したとき（null なら出さない） */
+    onDetail: ((Int) -> Unit)? = null,
+    /** 候補ごとの運賃（候補の番号 → 運賃） */
+    fares: Map<Int, com.beatwalk.app.data.nav.ItineraryFare> = emptyMap(),
+    /** 今乗っている電車の ID（乗っていなければ null） */
+    currentTripId: String? = null,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         itineraries.forEachIndexed { i, it ->
@@ -64,10 +83,18 @@ fun ItineraryList(
                     .clickable { onSelect(i) }
                     .padding(horizontal = 12.dp, vertical = 8.dp),
             ) {
-                // いちばん上: 歩き出す時刻（＝出発時刻）
+                // いちばん上: 歩き出す時刻（＝出発時刻）。今乗っている電車のままなら、そのこと
                 val walk = it.walkBefore
                 val hurry = hurryBpm(it)
-                if (walk != null) {
+                val stayOn = currentTripId != null && it.rides.firstOrNull()?.tripId == currentTripId
+                if (stayOn) {
+                    Text(
+                        "🚃 今乗っている電車のまま",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = SpotifyGreen,
+                    )
+                } else if (walk != null) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
                             Icons.AutoMirrored.Filled.DirectionsWalk, null, Modifier.size(20.dp),
@@ -103,7 +130,7 @@ fun ItineraryList(
                 val first = it.rides.firstOrNull()
                 val last = it.rides.lastOrNull()
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Filled.Train, null, Modifier.size(20.dp), tint = lineColor(first?.color))
+                    Icon(if (first?.bus == true) Icons.Filled.DirectionsBus else Icons.Filled.Train, null, Modifier.size(20.dp), tint = lineColor(first?.color))
                     Text(
                         " ${first?.let { r -> transitClock(r.startMs) } ?: "--"} 発 → ${last?.let { r -> transitClock(r.endMs) } ?: "--"} 着",
                         style = MaterialTheme.typography.titleMedium,
@@ -134,107 +161,62 @@ fun ItineraryList(
                     }
                 }
                 Text(
-                    "乗換 ${it.transfers} 回・全体 ${minutes(it.endMs - it.startMs)} 分",
+                    "乗換 ${it.transfers} 回・全体 ${minutes(it.endMs - it.startMs)} 分" + (fareSummary(it, fares[i])?.let { f -> "・$f" } ?: ""),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 // 所要時間の内訳（徒歩は灰色、電車は路線の色）
                 LegColorStrip(it, Modifier.padding(vertical = 4.dp))
-                // 乗る駅 → 乗換駅 → 降りる駅
-                Text(
-                    stationChain(it),
-                    style = MaterialTheme.typography.bodyMedium,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                // 乗る駅 → 乗換駅 → 降りる駅、右に「詳細」
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        stationChain(it),
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (onDetail != null) {
+                        TextButton(onClick = { onDetail(i) }) { Text("詳細") }
+                    }
+                }
             }
         }
     }
 }
 
-/**
- * 電車ルートの詳しい流れ（徒歩 → 駅 → 電車 → 乗換 → 降りる駅 → 出口 → 徒歩）
- * @param walkBeforeNote 最初の徒歩の行に添える説明（必要テンポなど）
- */
+/** 経路の詳細（画面いっぱいのシート）。ナビの開始前・ナビ中のどちらからも開ける */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ItinerarySteps(itinerary: TransitItinerary, exit: StationExit?, walkBeforeNote: String? = null) {
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        val legs = itinerary.legs
-        var firstWalkShown = false
-        legs.forEachIndexed { i, leg ->
-            when (leg) {
-                is TransitWalkLeg -> {
-                    val before = i == 0 || legs.subList(0, i).none { it is TransitRideLeg }
-                    val after = legs.subList(i + 1, legs.size).none { it is TransitRideLeg }
-                    when {
-                        before && !firstWalkShown -> {
-                            firstWalkShown = true
-                            val walk = itinerary.walkBefore ?: leg
-                            StepRow(
-                                Icons.AutoMirrored.Filled.DirectionsWalk,
-                                (if (walk.startMs < System.currentTimeMillis()) "今すぐ歩き出す → " else "${transitClock(walk.startMs)} 歩き出す → ") + "${stationName(cleanName(walk.to.name))} まで（${distance(walk.distanceM)}・${minutes(walk.endMs - walk.startMs)} 分）",
-                                walkBeforeNote,
-                            )
-                        }
-                        before -> Unit
-                        after -> {
-                            if (legs.subList(0, i).lastOrNull() is TransitRideLeg) {
-                                StepRow(
-                                    Icons.AutoMirrored.Filled.ExitToApp,
-                                    exit?.let { "${it.label}から出る" } ?: "出口の情報がありません",
-                                    if (exit == null) "駅の案内板で目的地の方向の出口を確認してください" else "目的地にいちばん近い出口（目安）",
-                                )
-                                val walk = itinerary.walkAfter ?: leg
-                                StepRow(Icons.AutoMirrored.Filled.DirectionsWalk, "目的地まで歩く（${distance(walk.distanceM)}）", "${transitClock(walk.endMs)} 目的地に着く")
-                            }
-                        }
-                        // 乗り換えの徒歩
-                        else -> StepRow(Icons.Filled.SwapHoriz, "乗り換え（${minutes(leg.endMs - leg.startMs)} 分）", null)
-                    }
-                }
-                is TransitRideLeg -> {
-                    // 左に路線の色の帯（乗る駅から降りる駅まで）
-                    Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Box(Modifier.width(20.dp).fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
-                            Box(
-                                Modifier
-                                    .width(6.dp)
-                                    .fillMaxHeight()
-                                    .clip(RoundedCornerShape(3.dp))
-                                    .background(lineColor(leg.color)),
-                            )
-                        }
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                "${transitClock(leg.startMs)} ${stationName(cleanName(leg.from.name))} 発車",
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                LinePill(leg)
-                                leg.headsign?.let {
-                                    Text(
-                                        "${cleanName(it)} 行き",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                            }
-                            Text(
-                                "${transitClock(leg.endMs)} ${stationName(cleanName(leg.to.name))} 着（${minutes(leg.endMs - leg.startMs)} 分）",
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                        }
-                    }
-                }
+fun ItineraryDetailSheet(
+    itinerary: TransitItinerary,
+    exit: StationExit?,
+    fare: com.beatwalk.app.data.nav.ItineraryFare? = null,
+    currentTripId: String? = null,
+    onDismiss: () -> Unit,
+) {
+    // 画面いっぱいにせず、上を少し空けて後ろの地図が見えるようにする（高さは画面の 80% まで）
+    val maxHeight = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * 0.8f).dp
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(max = maxHeight)
+                .verticalScroll(rememberScrollState())
+                .padding(start = 16.dp, end = 16.dp, bottom = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text("経路の詳細", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            Text(
+                "${transitClock(itinerary.startMs)} 出発 → ${transitClock(itinerary.endMs)} 目的地着・全体 ${minutes(itinerary.endMs - itinerary.startMs)} 分・乗換 ${itinerary.transfers} 回",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Text(stationChain(itinerary), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            HorizontalDivider()
+            fareSummary(itinerary, fare)?.let {
+                Text(it, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
             }
-        }
-        // 降りた駅がそのまま目的地（最後に徒歩がない）
-        if (legs.lastOrNull() is TransitRideLeg && exit != null) {
-            StepRow(Icons.AutoMirrored.Filled.ExitToApp, "${exit.label}から出る", "目的地にいちばん近い出口（目安）")
+            ItinerarySteps(itinerary, exit, expandStops = true, fare = fare, currentTripId = currentTripId)
+            HorizontalDivider()
+            TransitAttribution()
         }
     }
 }
@@ -278,8 +260,6 @@ fun LinePill(leg: TransitRideLeg) {
         style = MaterialTheme.typography.labelMedium,
         fontWeight = FontWeight.Bold,
         color = if (bg.luminance() > 0.5f) Color.Black else Color.White,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
         modifier = Modifier
             .clip(RoundedCornerShape(4.dp))
             .background(bg)
@@ -303,23 +283,48 @@ fun LegColorStrip(itinerary: TransitItinerary, modifier: Modifier = Modifier) {
     }
 }
 
-/** 例: 「東京 → 秋葉原（乗換）→ 新宿」 */
+/**
+ * 例: 「東京 → 秋葉原（乗換）→ 新宿」。
+ * 別の路線に乗り換える駅だけ（乗換）を付け、同じ路線の乗り継ぎ・直通は駅名だけにする
+ */
 fun stationChain(it: TransitItinerary): String {
     val rides = it.rides
     if (rides.isEmpty()) return ""
     val names = buildList {
         add(cleanName(rides.first().from.name))
-        rides.dropLast(1).forEach { r -> add(cleanName(r.to.name) + "（乗換）") }
+        for (k in 1 until rides.size) {
+            val at = cleanName(rides[k - 1].to.name)
+            val next = cleanName(rides[k].from.name)
+            add(
+                when {
+                    !it.isLineChange(k) -> at
+                    at == next -> "$at（乗換）"
+                    else -> "$at（${next}へ乗換）"
+                },
+            )
+        }
         add(cleanName(rides.last().to.name))
     }
     return names.joinToString(" → ")
+}
+
+/**
+ * 運賃の短い表示: 「IC 178円」。一部の会社・バスの運賃が分からなければ「運賃 178円＋不明分」。
+ * 運賃を調べていなければ null
+ */
+fun fareSummary(itinerary: TransitItinerary, fare: com.beatwalk.app.data.nav.ItineraryFare?): String? {
+    fare ?: return null
+    if (fare.parts.isEmpty()) return null
+    fare.icTotal?.let { return "IC ${yen(it)}" }
+    val known = fare.knownIcTotal
+    return if (known > 0) "運賃 IC ${yen(known)}＋不明分" else "運賃 データなし"
 }
 
 /** 時刻表データの出典（Transitous の利用条件） */
 @Composable
 fun TransitAttribution() {
     Text(
-        "時刻表: Transitous（transitous.org/sources）・何両目に乗るとよいかは無料のデータにないため表示できません",
+        "時刻表: Transitous（transitous.org/sources）・運賃: 公共交通オープンデータセンター（乗継割引は含みません）・何番線・何両目は無料のデータにないため表示できません",
         style = MaterialTheme.typography.labelSmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
@@ -341,7 +346,7 @@ fun transitClock(epochMs: Long): String {
     return "%d:%02d".format(t.hour, t.minute)
 }
 
-private fun minutes(ms: Long): Int = (ms / 60_000.0).roundToInt()
 
 
-private fun distance(m: Double): String = if (m >= 1000) "%.1f km".format(m / 1000) else "${m.roundToInt()} m"
+
+

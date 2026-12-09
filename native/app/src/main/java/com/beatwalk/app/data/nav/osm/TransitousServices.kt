@@ -9,8 +9,13 @@ import com.beatwalk.app.data.nav.TransitLeg
 import com.beatwalk.app.data.nav.TransitRideLeg
 import com.beatwalk.app.data.nav.TransitRouteRepository
 import com.beatwalk.app.data.nav.TransitStop
+import com.beatwalk.app.data.nav.TransitStopTime
+import com.beatwalk.app.data.nav.CurrentTrip
+import com.beatwalk.app.data.nav.TrainMatcher
+import com.beatwalk.app.data.nav.TripSegment
 import com.beatwalk.app.data.nav.TransitWalkLeg
 import com.beatwalk.app.domain.nav.GeoPoint
+import kotlinx.coroutines.delay
 import kotlinx.serialization.Serializable
 import retrofit2.http.GET
 import retrofit2.http.Query
@@ -45,7 +50,40 @@ interface TransitousApi {
         @Query("maxPostTransitTime") maxPostTransitTime: Int = 1800,
         @Query("language") language: String = "ja",
     ): TransitousPlanDto
+
+    /** 範囲内を今走っている電車の区間（駅と駅のあいだ）。乗っている電車を探すのに使う */
+    @GET("api/v5/map/trips")
+    suspend fun trips(
+        /** 「緯度,経度」（南西の角） */
+        @Query("min") min: String,
+        /** 「緯度,経度」（北東の角） */
+        @Query("max") max: String,
+        @Query("startTime") startTime: String,
+        @Query("endTime") endTime: String,
+        @Query("zoom") zoom: Int = 16,
+    ): List<TransitousTripSegmentDto>
+
+    companion object {
+        const val RAIL_MODES = "RAIL,SUBWAY,TRAM"
+        const val RAIL_BUS_MODES = "RAIL,SUBWAY,TRAM,BUS"
+    }
 }
+
+@Serializable
+data class TransitousTripRefDto(val tripId: String = "", val displayName: String? = null)
+
+@Serializable
+data class TransitousTripSegmentDto(
+    val trips: List<TransitousTripRefDto> = emptyList(),
+    val routeColor: String? = null,
+    val mode: String = "",
+    val from: TransitousPlaceDto = TransitousPlaceDto(),
+    val to: TransitousPlaceDto = TransitousPlaceDto(),
+    val departure: String = "",
+    val arrival: String = "",
+    /** 精度 5 の Google 形式の折れ線 */
+    val polyline: String = "",
+)
 
 @Serializable
 data class TransitousPlanDto(val itineraries: List<TransitousItineraryDto> = emptyList())
@@ -72,10 +110,24 @@ data class TransitousLegDto(
     /** 「80c747」のような 16 進の色 */
     val routeColor: String? = null,
     val intermediateStops: List<TransitousPlaceDto>? = null,
+    /** 前の区間の電車からそのまま乗り続ける（直通運転） */
+    val interlineWithPreviousLeg: Boolean? = null,
+    val agencyName: String? = null,
+    val tripId: String? = null,
 )
 
 @Serializable
-data class TransitousPlaceDto(val name: String = "", val lat: Double = 0.0, val lon: Double = 0.0)
+data class TransitousPlaceDto(
+    val name: String = "",
+    val lat: Double = 0.0,
+    val lon: Double = 0.0,
+    /** 途中の駅に着く時刻（ISO 8601） */
+    val arrival: String? = null,
+    /** 駅ナンバリング（例: JC01） */
+    val stopCode: String? = null,
+    /** 時刻表データの駅 ID（例: jp-tokyo-rail_JR-East.ChuoRapid.Tokyo） */
+    val stopId: String? = null,
+)
 
 @Serializable
 data class TransitousGeometryDto(val points: String = "", val precision: Int = 6)
@@ -84,12 +136,45 @@ class TransitousRouteRepository @Inject constructor(
     private val api: TransitousApi,
 ) : TransitRouteRepository {
 
-    override suspend fun plan(from: GeoPoint, to: GeoPoint, timeMs: Long, arriveBy: Boolean): List<TransitItinerary> {
+    override suspend fun currentTrip(at: GeoPoint, bearingDeg: Float?, nowMs: Long): CurrentTrip? {
+        val d = TRIP_SEARCH_DEG
+        val segments = api.trips(
+            min = String.format(Locale.US, "%.5f,%.5f", at.latitude - d, at.longitude - d),
+            max = String.format(Locale.US, "%.5f,%.5f", at.latitude + d, at.longitude + d),
+            startTime = Instant.ofEpochMilli(nowMs - TrainMatcher.TIME_SLACK_MS).toString(),
+            endTime = Instant.ofEpochMilli(nowMs + TrainMatcher.TIME_SLACK_MS).toString(),
+        ).mapNotNull { s ->
+            if (s.mode == "BUS") return@mapNotNull null
+            val trip = s.trips.firstOrNull() ?: return@mapNotNull null
+            val points = runCatching { Polyline.decode(s.polyline, 5) }.getOrNull()?.takeIf { it.size >= 2 } ?: return@mapNotNull null
+            TripSegment(
+                tripId = trip.tripId,
+                name = trip.displayName?.takeIf { it.isNotBlank() } ?: "電車",
+                color = s.routeColor?.takeIf { it.length == 6 }?.toIntOrNull(16),
+                from = s.from.toStop(),
+                to = s.to.toStop(),
+                departureMs = parseTime(s.departure) ?: return@mapNotNull null,
+                arrivalMs = parseTime(s.arrival) ?: return@mapNotNull null,
+                points = points,
+            )
+        }
+        return TrainMatcher.match(segments, at, bearingDeg, nowMs)
+    }
+
+    override suspend fun plan(
+        from: GeoPoint,
+        to: GeoPoint,
+        timeMs: Long,
+        arriveBy: Boolean,
+        withBus: Boolean,
+        fromStopId: String?,
+    ): List<TransitItinerary> {
         val response = api.plan(
-            fromPlace = latLon(from),
+            fromPlace = fromStopId ?: latLon(from),
             toPlace = latLon(to),
             time = Instant.ofEpochMilli(timeMs).toString(),
             arriveBy = arriveBy,
+            transitModes = if (withBus) TransitousApi.RAIL_BUS_MODES else TransitousApi.RAIL_MODES,
         )
         val list = response.itineraries.mapNotNull { it.toItinerary() }
             // 特急券が別に要る列車（成田エクスプレスなど）は使わない
@@ -97,6 +182,11 @@ class TransitousRouteRepository @Inject constructor(
             .sortedWith(compareBy({ it.endMs }, { it.transfers }))
         if (list.isEmpty()) throw RouteNotFoundException("電車のルートが見つかりませんでした")
         return list
+    }
+
+    private companion object {
+        /** 乗っている電車を探す範囲（緯度経度 ± この度数、約 1 km） */
+        const val TRIP_SEARCH_DEG = 0.01
     }
 
     private fun latLon(p: GeoPoint) = String.format(Locale.US, "%.6f,%.6f", p.latitude, p.longitude)
@@ -129,7 +219,11 @@ class TransitousRouteRepository @Inject constructor(
                 lineName = routeLongName?.takeIf { it.isNotBlank() } ?: routeShortName?.takeIf { it.isNotBlank() } ?: "電車",
                 headsign = headsign?.takeIf { it.isNotBlank() },
                 color = routeColor?.takeIf { it.length == 6 }?.toIntOrNull(16),
-                intermediateStops = intermediateStops?.size ?: 0,
+                stops = intermediateStops.orEmpty().map { TransitStopTime(it.name, it.arrival?.let(::parseTime)) },
+                interlined = interlineWithPreviousLeg == true,
+                bus = mode == "BUS",
+                agency = agencyName?.takeIf { it.isNotBlank() },
+                tripId = tripId,
             )
         }
     }
@@ -141,6 +235,8 @@ class TransitousRouteRepository @Inject constructor(
             else -> name
         },
         point = GeoPoint(lat, lon),
+        code = stopCode?.trim()?.takeIf { it.isNotEmpty() },
+        stopId = stopId,
     )
 
     private fun parseTime(s: String): Long? = runCatching { Instant.parse(s).toEpochMilli() }.getOrNull()
@@ -163,7 +259,13 @@ class NominatimStationExits @Inject constructor(
             Locale.US, "%.5f,%.5f,%.5f,%.5f",
             station.longitude - d, station.latitude + d, station.longitude + d, station.latitude - d,
         )
-        return api.search("subway_entrance", limit = 50, viewbox = viewbox, bounded = 1, namedetails = 1)
+        // 地下鉄の出入口と、JR・私鉄の駅の出入口（北口・南口など）の両方を探す
+        val found = api.search("subway_entrance", limit = 50, viewbox = viewbox, bounded = 1, namedetails = 1) +
+            runCatching {
+                delay(NOMINATIM_INTERVAL_MS) // Nominatim の利用規約: 1 秒に 1 回まで
+                api.search("[railway=train_station_entrance]", limit = 50, viewbox = viewbox, bounded = 1, namedetails = 1)
+            }.getOrElse { if (it is kotlinx.coroutines.CancellationException) throw it else emptyList() }
+        return found
             .mapNotNull { dto ->
                 val lat = dto.lat?.toDoubleOrNull() ?: return@mapNotNull null
                 val lon = dto.lon?.toDoubleOrNull() ?: return@mapNotNull null
@@ -177,6 +279,7 @@ class NominatimStationExits @Inject constructor(
     companion object {
         /** 駅の周り約 500 m を探す */
         const val EXIT_SEARCH_DEG = 0.005
+        const val NOMINATIM_INTERVAL_MS = 1_100L
 
         /**
          * 出入口の表示名。番号があれば「A8 出口」、番号がなく「宮益坂口」のような名前があればその名前。

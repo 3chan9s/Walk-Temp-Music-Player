@@ -27,6 +27,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.DirectionsWalk
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Train
+import androidx.compose.material.icons.filled.DirectionsBus
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
@@ -316,20 +317,26 @@ private fun PlanPanel(ui: NavSetupUiState, vm: NavSetupViewModel, onPickTime: ()
                 TextButton(onClick = vm::changeDestination) { Text("変更") }
             }
 
-            // 徒歩だけ／電車を使う
+            // 徒歩だけ／電車を使う／電車とバスを使う
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                 SegmentedButton(
                     selected = !ui.transit,
                     onClick = { vm.setTransit(false) },
-                    shape = SegmentedButtonDefaults.itemShape(0, 2),
+                    shape = SegmentedButtonDefaults.itemShape(0, 3),
                     icon = { Icon(Icons.AutoMirrored.Filled.DirectionsWalk, null, Modifier.size(18.dp)) },
                 ) { Text("徒歩") }
                 SegmentedButton(
-                    selected = ui.transit,
-                    onClick = { vm.setTransit(true) },
-                    shape = SegmentedButtonDefaults.itemShape(1, 2),
+                    selected = ui.transit && !ui.withBus,
+                    onClick = { vm.setTransit(true, bus = false) },
+                    shape = SegmentedButtonDefaults.itemShape(1, 3),
                     icon = { Icon(Icons.Filled.Train, null, Modifier.size(18.dp)) },
                 ) { Text("電車") }
+                SegmentedButton(
+                    selected = ui.transit && ui.withBus,
+                    onClick = { vm.setTransit(true, bus = true) },
+                    shape = SegmentedButtonDefaults.itemShape(2, 3),
+                    icon = { Icon(Icons.Filled.DirectionsBus, null, Modifier.size(18.dp)) },
+                ) { Text("電車＋バス") }
             }
 
             if (!ui.transit) WalkRouteLine(ui)
@@ -419,6 +426,15 @@ private fun TransitSection(ui: NavSetupUiState, vm: NavSetupViewModel) {
             Text("電車のルートを検索中…", style = MaterialTheme.typography.bodySmall)
         }
         ui.itineraries.isNotEmpty() -> {
+            // 電車に乗っているときは、乗っている電車の次の駅から探している
+            ui.onTrain?.let { t ->
+                Text(
+                    "🚃 電車に乗っているようです（${cleanName(t.name)}）。次の${com.beatwalk.app.domain.nav.stationName(cleanName(t.nextStop.name))}（${transitClock(t.nextArrivalMs)} 着）からのルートを出しています",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = SpotifyGreen,
+                )
+            }
             // 到着希望時刻に間に合わない: 最速で何分で着くか
             if (ui.missedArrival) {
                 val fastest = ui.itineraries.minOf { it.endMs }
@@ -435,9 +451,26 @@ private fun TransitSection(ui: NavSetupUiState, vm: NavSetupViewModel) {
                     fontWeight = FontWeight.Bold,
                 )
             }
-            ItineraryList(ui.itineraries, ui.selectedItinerary, vm::selectItinerary) { itin ->
+            var detail by remember { mutableStateOf<Int?>(null) }
+            ItineraryList(
+                ui.itineraries, ui.selectedItinerary, vm::selectItinerary,
                 // 普通に歩くと間に合わない便: 早歩きのテンポ
-                if (vm.needsHurry(itin)) vm.stationPlanFor(itin)?.requiredBpm?.roundToInt() else null
+                hurryBpm = { itin -> if (vm.needsHurry(itin)) vm.stationPlanFor(itin)?.requiredBpm?.roundToInt() else null },
+                onDetail = { i -> detail = i },
+                fares = ui.fares,
+                currentTripId = ui.onTrain?.tripId,
+            )
+            detail?.let { i ->
+                ui.itineraries.getOrNull(i)?.let { itin ->
+                    // 出口は選んでいる便のぶんだけ分かる
+                    ItineraryDetailSheet(
+                        itin,
+                        if (i == ui.selectedItinerary) ui.exit
+                        else ui.destination?.let { d -> com.beatwalk.app.data.nav.StationExit.estimate(itin.rides.last().to.point, d.point) },
+                        fare = ui.fares[i],
+                        currentTripId = ui.onTrain?.tripId,
+                    ) { detail = null }
+                }
             }
             ui.itinerary?.let { itinerary ->
                 HorizontalDivider()

@@ -117,6 +117,11 @@ class WalkSessionEngine @Inject constructor(
     /** BeatWalk が再生/キューした曲の URI */
     private var currentTrackUri: String? = null
     private val queuedUris = ArrayDeque<String>()
+    /** 今流れている曲の BPM（分からなければ null）と、キューに入れた曲の BPM */
+    private var currentTrackBpm: Double? = null
+    private val queuedBpm = HashMap<String, Double>()
+    /** ナビ中に、テンポが合わないため曲を切り替えた時刻（切り替えすぎないように） */
+    private var lastMismatchSwitchMs = 0L
     private var queuedForCurrentTrack = false
     /** このセッションで歩行を検出したか。検出前（立ち止まって再生した直後）は静止による一時停止をしない */
     private var hasWalked = false
@@ -141,6 +146,9 @@ class WalkSessionEngine @Inject constructor(
     fun start() {
         if (_state.value.running) return
         currentTrackUri = null
+        currentTrackBpm = null
+        queuedBpm.clear()
+        lastMismatchSwitchMs = 0L
         queuedUris.clear()
         queuedForCurrentTrack = false
         hasWalked = false
@@ -164,7 +172,7 @@ class WalkSessionEngine @Inject constructor(
         scope.launch {
             decisionMutex.withLock {
                 val manual = _state.value.manualMode
-                if (resumePausedTrack(manual)) return@withLock
+                if (resumePausedTrack(manual, targetBpmOverride)) return@withLock
                 // 再生前から計測していれば押した瞬間のテンポ、立ち止まっていれば前回のテンポで選ぶ
                 val walkingBpm = if (manual) null else estimator.current(SystemClock.elapsedRealtime())
                 val target = targetBpmOverride
@@ -186,15 +194,19 @@ class WalkSessionEngine @Inject constructor(
      * Spotify に一時停止中の曲（音楽トラック）があれば、選曲し直さずに続きから再生する。
      * その曲は最後まで流し、次の曲を歩行テンポに合わせる。
      */
-    private suspend fun resumePausedTrack(manual: Boolean): Boolean {
+    private suspend fun resumePausedTrack(manual: Boolean, target: Double?): Boolean {
         val paused = runCatching { player.fetchNowPlaying() }.getOrNull()
             ?.takeIf { it.isPaused && it.uri.startsWith("spotify:track:") }
             ?: return false
+        val trackBpm = music.observeTrackByUri(paused.uri).first()?.bpm?.toDouble()
+        // ナビで必要なテンポが決まっているのに、その曲のテンポが合わない（分からない）なら再開しない
+        if (target != null && (trackBpm == null || abs(trackBpm - target) > NAV_MISMATCH_BPM)) return false
         if (!safely { player.resume() }) return false
         currentTrackUri = paused.uri
+        currentTrackBpm = trackBpm
         queuedUris.clear()
+        queuedBpm.clear()
         queuedForCurrentTrack = false
-        val trackBpm = music.observeTrackByUri(paused.uri).first()?.bpm?.toDouble()
         val base = trackBpm ?: if (manual) _state.value.manualBpm.toDouble() else lastCadence
         _state.update { it.copy(selectionBpm = base, provisional = false, lastSelectionInRange = true) }
         return true
@@ -281,7 +293,15 @@ class WalkSessionEngine @Inject constructor(
                 safely { player.resume() }
                 _state.update { it.copy(autoPaused = false) }
             }
-            if (currentTrackUri == null) selectAndPlay(target, immediate = true) else queueIfNearEnd(target)
+            if (currentTrackUri == null) {
+                selectAndPlay(target, immediate = true)
+            } else if (shouldSwitchForTarget(target, now)) {
+                // 流れている曲が必要なテンポから大きくずれている（例: 130 BPM 必要なのに 80 BPM の曲）→ すぐ切り替える
+                lastMismatchSwitchMs = now
+                selectAndPlay(target, immediate = true)
+            } else {
+                queueIfNearEnd(target)
+            }
             return@withLock
         }
 
@@ -330,6 +350,21 @@ class WalkSessionEngine @Inject constructor(
         if (currentTrackUri == null) selectAndPlay(bpm, immediate = true) else queueIfNearEnd(bpm)
     }
 
+    /**
+     * ナビ中、今の曲のテンポが必要なテンポから [NAV_MISMATCH_BPM] 以上ずれていて、もっと近い曲があれば true。
+     * 必要なテンポは少しずつ変わるので、切り替えは [NAV_SWITCH_INTERVAL_MS] に 1 回まで。
+     */
+    private suspend fun shouldSwitchForTarget(target: Double, now: Long): Boolean {
+        val np = player.nowPlaying.value ?: return false
+        if (np.isPaused || np.uri != currentTrackUri) return false
+        val current = currentTrackBpm ?: return false
+        val gap = abs(current - target)
+        if (gap <= NAV_MISMATCH_BPM) return false
+        if (lastMismatchSwitchMs != 0L && now - lastMismatchSwitchMs < NAV_SWITCH_INTERVAL_MS) return false
+        // 今の曲よりはっきり近い曲がなければ、切り替えても良くならない
+        return music.candidates().any { abs(it.bpm - target) < gap - TrackSelector.SEARCH_RANGE }
+    }
+
     /** 曲の残りが 15 秒を切ったら、その時点のテンポで次の曲を選んでキューに入れる（1 曲につき 1 回） */
     private suspend fun queueIfNearEnd(bpm: Double) {
         val np = player.nowPlaying.value ?: return
@@ -354,10 +389,13 @@ class WalkSessionEngine @Inject constructor(
         music.recordPlay(selection.track.id, bpm)
         if (immediate) {
             currentTrackUri = uri
+            currentTrackBpm = selection.track.bpm.toDouble()
             queuedUris.clear()
+            queuedBpm.clear()
             queuedForCurrentTrack = false
         } else {
             queuedUris.addLast(uri)
+            queuedBpm[uri] = selection.track.bpm.toDouble()
             queuedForCurrentTrack = true
         }
         _state.update { it.copy(selectionBpm = bpm, lastSelectionInRange = selection.inRange) }
@@ -368,6 +406,7 @@ class WalkSessionEngine @Inject constructor(
         if (queuedUris.firstOrNull() == np.uri) queuedUris.removeFirst()
         if (currentTrackUri != null && np.uri != currentTrackUri) {
             currentTrackUri = np.uri
+            currentTrackBpm = queuedBpm.remove(np.uri) ?: music.observeTrackByUri(np.uri).first()?.bpm?.toDouble()
             queuedForCurrentTrack = queuedUris.isNotEmpty()
         }
     }
@@ -437,5 +476,9 @@ class WalkSessionEngine @Inject constructor(
         const val KEY_LAST_CADENCE = "last_cadence_v2"
         /** この歩数以上続けて歩いたときだけ歩行テンポを記録する */
         const val MIN_STEPS_TO_REMEMBER = 10
+        /** ナビ中、曲のテンポが必要なテンポからこれ以上ずれていれば曲の途中でも切り替える */
+        const val NAV_MISMATCH_BPM = 12.0
+        /** ナビ中のテンポ違いによる切り替えの最短間隔 */
+        const val NAV_SWITCH_INTERVAL_MS = 30_000L
     }
 }

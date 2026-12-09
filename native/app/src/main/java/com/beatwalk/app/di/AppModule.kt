@@ -72,6 +72,8 @@ object AppModule {
         rateLimitInterceptor: RateLimitInterceptor,
         authenticator: TokenAuthenticator,
     ): OkHttpClient = base.newBuilder()
+        // 曲名・アーティスト名を日本の Spotify アプリと同じ表記で受け取る（指定しないと「Kenshi Yonezu」のような英語表記になる）
+        .addInterceptor { chain -> chain.proceed(chain.request().newBuilder().header("Accept-Language", "ja").build()) }
         .addInterceptor(rateLimitInterceptor)
         .addInterceptor(authInterceptor)
         .authenticator(authenticator)

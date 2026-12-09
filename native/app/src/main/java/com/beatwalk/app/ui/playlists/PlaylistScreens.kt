@@ -86,7 +86,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import coil3.compose.AsyncImage
 import androidx.compose.material3.TextButton
-import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -322,7 +322,11 @@ fun PlaylistDetailScreen(onBack: () -> Unit, vm: PlaylistDetailViewModel = hiltV
         topBar = {
             BackTopBar(playlist?.name ?: "プレイリスト", onBack) {
                 if (missingBpm > 0 && progress == null) {
-                    IconButton(onClick = vm::autoDetectBpm) { Icon(Icons.Filled.AutoAwesome, "BPM 自動計測") }
+                    TextButton(onClick = vm::autoDetectBpm) {
+                        Icon(Icons.Filled.Speed, null, tint = SpotifyGreen)
+                        Spacer(Modifier.size(4.dp))
+                        Text("BPM計測", color = SpotifyGreen)
+                    }
                 }
                 if (canFetch) {
                     IconButton(onClick = { vm.fetchTracks() }, enabled = !busy) {
@@ -345,7 +349,7 @@ fun PlaylistDetailScreen(onBack: () -> Unit, vm: PlaylistDetailViewModel = hiltV
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
                     ) {
                         Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Filled.AutoAwesome, null, tint = SpotifyGreen)
+                            Icon(Icons.Filled.Speed, null, tint = SpotifyGreen, modifier = Modifier.size(32.dp))
                             Spacer(Modifier.size(12.dp))
                             Column(Modifier.weight(1f)) {
                                 Text("BPM 未登録の $missingBpm 曲を自動計測", style = MaterialTheme.typography.titleSmall)

@@ -59,6 +59,7 @@ import com.beatwalk.app.domain.nav.PaceLevel
 import com.beatwalk.app.domain.nav.StrideUpdate
 import com.beatwalk.app.domain.nav.TripPhase
 import com.beatwalk.app.domain.nav.stationName
+import com.beatwalk.app.domain.nav.stopName
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -265,19 +266,28 @@ private fun BottomPanel(
             val first = trip.firstRide
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Filled.Train, null, Modifier.size(20.dp), tint = lineColor(first.color))
-                Text(
-                    "  電車 ${transitClock(first.startMs)} 発車・${stationName(cleanName(first.from.name))}" + (first.headsign?.let { "（${cleanName(it)} 行き）" } ?: ""),
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.weight(1f),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                TextButton(onClick = onBoarded) { Text("駅に着いた") }
+                // 発車時刻・駅、その下に行き先（省略せず折り返す）
+                Column(Modifier.weight(1f).padding(start = 6.dp)) {
+                    Text(
+                        (if (first.bus) "バス " else "電車 ") + "${transitClock(first.startMs)} 発車・${stopName(cleanName(first.from.name), first.bus)}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    first.headsign?.let {
+                        Text("${cleanName(it)} 行き", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+                TextButton(onClick = onBoarded) { Text(if (first.bus) "バス停に着いた" else "駅に着いた") }
             }
         }
         if (trip != null && nav.phase == TripPhase.WALK_TO_DESTINATION && trip.exit != null) {
             Text("${stationName(cleanName(trip.lastRide.to.name))} の ${trip.exit.label}から", style = MaterialTheme.typography.bodyMedium)
+        }
+        // 電車ナビ: 経路の詳細（乗る電車・乗り換え・途中の駅）
+        if (trip != null) {
+            var showDetail by remember { mutableStateOf(false) }
+            OutlinedButton(onClick = { showDetail = true }, modifier = Modifier.fillMaxWidth()) { Text("経路の詳細を見る") }
+            if (showDetail) ItineraryDetailSheet(trip.itinerary, trip.exit, trip.fare) { showDetail = false }
         }
 
         // 残り距離 / 到着希望まで / 到着予想
@@ -323,7 +333,7 @@ private fun RidingPanel(
     ) {
         Text("乗車中", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(
-            "${stationName(cleanName(last.to.name))}で降りる（${transitClock(last.endMs)} 着）",
+            "${stopName(cleanName(last.to.name), last.bus)}で降りる（${transitClock(last.endMs)} 着）",
             style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.Bold,
         )
@@ -336,6 +346,9 @@ private fun RidingPanel(
         ) {
             ItinerarySteps(trip.itinerary, trip.exit)
         }
+        var showDetail by remember { mutableStateOf(false) }
+        TextButton(onClick = { showDetail = true }) { Text("経路の詳細を見る（途中の駅・乗り換え）") }
+        if (showDetail) ItineraryDetailSheet(trip.itinerary, trip.exit, trip.fare) { showDetail = false }
         Text(
             "降りる駅の近くで止まると、自動で目的地までのナビに切り替わります",
             style = MaterialTheme.typography.bodySmall,

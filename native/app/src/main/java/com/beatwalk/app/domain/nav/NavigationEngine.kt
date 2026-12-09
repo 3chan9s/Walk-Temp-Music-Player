@@ -97,6 +97,8 @@ data class TransitTrip(
     val destination: Place,
     val arrivalAtMs: Long,
     val exit: StationExit?,
+    /** 運賃（分からなければ null） */
+    val fare: com.beatwalk.app.data.nav.ItineraryFare? = null,
 ) {
     val firstRide: TransitRideLeg get() = itinerary.rides.first()
     val lastRide: TransitRideLeg get() = itinerary.rides.last()
@@ -111,6 +113,9 @@ data class TransitTrip(
 
 /** 駅名に「駅」を付ける（すでに付いていればそのまま） */
 fun stationName(name: String): String = if (name.endsWith("駅")) name else name + "駅"
+
+/** 乗り降りする場所の名前: 電車なら「○○駅」、バスなら「○○（バス停）」 */
+fun stopName(name: String, bus: Boolean): String = if (bus) "$name（バス停）" else stationName(name)
 
 /** ナビで歩いて歩幅を更新した結果（m） */
 data class StrideUpdate(val before: Double?, val after: Double, val measured: Double, val distanceM: Double)
@@ -185,7 +190,7 @@ class NavigationEngine @Inject constructor(
      */
     fun startTransit(trip: TransitTrip, strideM: Double, calibratedStride: Double? = null) {
         val walk = trip.itinerary.walkBefore
-        val station = Place(stationName(trip.firstRide.from.name), trip.firstRide.lineName, trip.firstRide.from.point)
+        val station = Place(stopName(trip.firstRide.from.name, trip.firstRide.bus), trip.firstRide.lineName, trip.firstRide.from.point)
         _state.value = NavState(
             active = true,
             destination = station,
@@ -260,7 +265,7 @@ class NavigationEngine @Inject constructor(
         _state.update {
             it.copy(
                 phase = TripPhase.RIDING,
-                destination = Place(stationName(trip.lastRide.to.name), trip.lastRide.lineName, trip.lastRide.to.point),
+                destination = Place(stopName(trip.lastRide.to.name, trip.lastRide.bus), trip.lastRide.lineName, trip.lastRide.to.point),
                 route = WalkingRoute(trip.itinerary.rides.flatMap { r -> r.points }, 0.0, 0.0),
                 progress = null,
                 plan = null,
@@ -310,7 +315,9 @@ class NavigationEngine @Inject constructor(
     private fun onRidingLocation(fix: Location, point: GeoPoint) {
         val trip = _state.value.trip ?: return
         _state.update { it.copy(myLocation = point) }
-        val near = point.distanceTo(trip.lastRide.to.point) <= ALIGHT_RADIUS_M
+        // バス停は間隔が短いので、手前の停留所で降りたと間違えないよう近くまで来てから判定する
+        val radius = if (trip.lastRide.bus) BUS_ALIGHT_RADIUS_M else ALIGHT_RADIUS_M
+        val near = point.distanceTo(trip.lastRide.to.point) <= radius
         val slow = fix.hasSpeed() && fix.speed < ALIGHT_MAX_SPEED_MPS
         alightFixes = if (near && slow) alightFixes + 1 else 0
         if (alightFixes >= ALIGHT_FIXES) enterFinalWalk(point)
@@ -526,6 +533,7 @@ class NavigationEngine @Inject constructor(
         const val STATION_ARRIVED_M = 60.0
         /** 降りる駅の近くとみなす距離 */
         const val ALIGHT_RADIUS_M = 250.0
+        const val BUS_ALIGHT_RADIUS_M = 80.0
         /** これより遅ければ電車は止まっている（約 14 km/h） */
         const val ALIGHT_MAX_SPEED_MPS = 4f
         /** 降りる駅の近くで止まった位置がこの回数続いたら降りたとみなす */

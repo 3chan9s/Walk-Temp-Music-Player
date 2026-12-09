@@ -139,7 +139,7 @@ class PlaylistDetailViewModel @Inject constructor(
             val n = music.importPlaylistTracks(playlistId)
             val af = when (music.audioFeaturesAvailable) {
                 true -> "（Audio Features で BPM を補完）"
-                false -> "。右上の「BPM 自動計測」で BPM を登録できます"
+                false -> "。右上の「BPM計測」で BPM を登録できます"
                 null -> ""
             }
             _messages.emit("$n 曲を取得しました$af")

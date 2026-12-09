@@ -84,6 +84,12 @@ https://developer.spotify.com/dashboard でアプリを作成し、次のとお�
 spotify.clientId=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 ```
 
+電車ルートに運賃を出すには、[公共交通オープンデータセンター](https://developer.odpt.org/)（無料の開発者登録）で取得したアクセストークンも書きます。書かなければ運賃は表示しません。
+
+```
+odpt.consumerKey=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+```
+
 ### 3. ビルド
 
 JDK 21 が必要です（Android Studio 同梱の JBR 25 では Gradle 8.14 が動きません）。

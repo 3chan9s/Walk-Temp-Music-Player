@@ -58,6 +58,9 @@ data class NominatimPlaceDto(
     val lon: String? = null,
     val name: String? = null,
     @SerialName("display_name") val displayName: String? = null,
+    /** 種類（例: highway / bus_stop、amenity / university） */
+    val category: String? = null,
+    val type: String? = null,
     /** 追加情報。チェーン店の店舗名は "branch"（例: セブン-イレブンの「新宿駅靖国通り」） */
     val extratags: Map<String, String?>? = null,
     /** namedetails=1 のとき: name, name:ja, ref など */
@@ -66,6 +69,7 @@ data class NominatimPlaceDto(
 
 class NominatimPlaceSearch @Inject constructor(
     private val api: NominatimApi,
+    private val wikidata: WikidataPlaces,
 ) : PlaceSearchRepository {
 
     /**
@@ -124,12 +128,17 @@ class NominatimPlaceSearch @Inject constructor(
                 .forEach { found.putIfAbsent(it.point, it) }
             if (found.size >= ENOUGH_RESULTS) break
         }
-        if (found.isEmpty()) {
-            delay(NOMINATIM_INTERVAL_MS)
-            api.search(query, viewbox = viewbox(near, SEARCH_RINGS_DEG.last())).mapNotNull { it.toPlace() }
-                .forEach { found.putIfAbsent(it.point, it) }
-        }
-        return found.values.sortedBy { it.point.distanceTo(near) }
+        // 近くだけでなく、範囲を決めずにも探す（「法政大学」で近くのバス停だけでなく、遠くのキャンパスも出す）
+        delay(NOMINATIM_INTERVAL_MS)
+        api.search(query, limit = FAR_LIMIT).mapNotNull { it.toPlace() }
+            .forEach { found.putIfAbsent(it.point, it) }
+        // 名前の一部で探せる Wikidata で、大学・観光地などを補う（「法政大学」→「法政大学」本部の市ヶ谷）
+        runCatching { wikidata.search(query) }
+            .getOrElse { if (it is kotlinx.coroutines.CancellationException) throw it else emptyList() }
+            .filter { w -> found.values.none { it.point.distanceTo(w.point) < SAME_PLACE_M } }
+            .forEach { found.putIfAbsent(it.point, it) }
+        // 近い順。ただしバス停は、同じ名前の施設を探しているときに邪魔になりやすいので後ろに回す
+        return found.values.sortedWith(compareBy({ it.name.endsWith(BUS_STOP_SUFFIX) }, { it.point.distanceTo(near) }))
     }
 
     private fun viewbox(center: GeoPoint, deg: Double) = String.format(
@@ -148,6 +157,11 @@ class NominatimPlaceSearch @Inject constructor(
         /** これだけ集まったら範囲を広げない */
         const val ENOUGH_RESULTS = 10
         const val NOMINATIM_INTERVAL_MS = 1_100L
+        /** 範囲を決めずに探すときの件数 */
+        const val FAR_LIMIT = 20
+        /** これより近い候補は同じ場所とみなす（m） */
+        const val SAME_PLACE_M = 300.0
+        const val BUS_STOP_SUFFIX = "（バス停）"
         /** 言い換えの検索は合わせてこの回数まで（1 回の検索が長くなりすぎない・少量の利用） */
         const val MAX_RELAXED_REQUESTS = 5
     }
@@ -159,7 +173,10 @@ class NominatimPlaceSearch @Inject constructor(
         val baseName = name?.takeIf { it.isNotBlank() } ?: display.substringBefore(",").ifBlank { "地点" }
         // チェーン店は店舗名を付ける: 「セブン-イレブン 新宿駅靖国通り店」
         val branch = extratags?.get("branch")?.trim()?.takeIf { it.isNotEmpty() }
-        val title = if (branch == null) baseName else "$baseName ${if (branch.endsWith("店")) branch else branch + "店"}"
+        val shop = if (branch == null) baseName else "$baseName ${if (branch.endsWith("店")) branch else branch + "店"}"
+        // バス停は施設と同じ名前のことが多い（「法政大学」）ので、バス停と分かるようにする
+        val busStop = (category == "highway" && type == "bus_stop") || (category == "amenity" && type == "bus_station")
+        val title = if (busStop) shop + BUS_STOP_SUFFIX else shop
         // 住所は日本式の並び（〒・都道府県から）に直す
         return Place(title, AddressFormat.japanese(display, baseName), GeoPoint(latitude, longitude))
     }

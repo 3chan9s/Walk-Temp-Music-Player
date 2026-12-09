@@ -45,6 +45,11 @@ enum class StrideSource { CALIBRATION, HEIGHT, DEFAULT }
 data class NavSetupUiState(
     val myLocation: GeoPoint? = null,
     val gpsAccuracy: Float? = null,
+    /** GPS の速さ（m/s）・進む向き（度）。電車に乗っているかの判定に使う */
+    val mySpeedMps: Float? = null,
+    val myBearing: Float? = null,
+    /** 今乗っている電車（乗っていなければ null）。そのときは次の駅からのルートを出す */
+    val onTrain: com.beatwalk.app.data.nav.CurrentTrip? = null,
     val query: String = "",
     val searching: Boolean = false,
     val results: List<Place> = emptyList(),
@@ -67,6 +72,12 @@ data class NavSetupUiState(
     val confirmed: Boolean = false,
     /** true: 電車を使う / false: 徒歩だけ */
     val transit: Boolean = false,
+    /** 電車に加えてバスも使う */
+    val withBus: Boolean = false,
+    /** 候補ごとの運賃（候補の番号 → 運賃） */
+    val fares: Map<Int, com.beatwalk.app.data.nav.ItineraryFare> = emptyMap(),
+    /** 運賃を調べられるか（ODPT のキーが設定されているか） */
+    val faresAvailable: Boolean = false,
     val itineraries: List<TransitItinerary> = emptyList(),
     val selectedItinerary: Int? = null,
     val transitLoading: Boolean = false,
@@ -100,6 +111,7 @@ class NavSetupViewModel @Inject constructor(
     private val navigation: NavigationEngine,
     private val transitRoutes: TransitRouteRepository,
     private val stationExits: StationExitRepository,
+    private val fares: com.beatwalk.app.data.nav.FareRepository,
 ) : ViewModel() {
 
     /** すでにナビ中なら設定画面ではなくナビ画面を開く */
@@ -115,6 +127,7 @@ class NavSetupViewModel @Inject constructor(
     private var routeJob: Job? = null
     private var transitJob: Job? = null
     private var exitJob: Job? = null
+    private var fareJob: Job? = null
 
     init {
         startGps()
@@ -137,6 +150,8 @@ class NavSetupViewModel @Inject constructor(
                     it.copy(
                         myLocation = GeoPoint(fix.latitude, fix.longitude),
                         gpsAccuracy = if (fix.hasAccuracy()) fix.accuracy else null,
+                        mySpeedMps = if (fix.hasSpeed()) fix.speed else null,
+                        myBearing = if (fix.hasBearing()) fix.bearing else null,
                     )
                 }
             }
@@ -236,10 +251,13 @@ class NavSetupViewModel @Inject constructor(
     }
 
     /** 徒歩だけ／電車を使う を切り替える */
-    fun setTransit(on: Boolean) {
-        if (_state.value.transit == on) return
-        _state.update { it.copy(transit = on, error = null) }
-        if (on && _state.value.confirmed && _state.value.itineraries.isEmpty()) fetchItineraries()
+    /** 行き方: 徒歩（on = false）／電車（bus = false）／電車＋バス（bus = true） */
+    fun setTransit(on: Boolean, bus: Boolean = false) {
+        val s = _state.value
+        if (s.transit == on && (!on || s.withBus == bus)) return
+        val busChanged = on && s.transit && s.withBus != bus
+        _state.update { it.copy(transit = on, withBus = if (on) bus else it.withBus, error = null) }
+        if (on && _state.value.confirmed && (busChanged || s.withBus != bus || _state.value.itineraries.isEmpty())) fetchItineraries()
     }
 
     /** 電車ルートの候補を選ぶ */
@@ -267,12 +285,20 @@ class NavSetupViewModel @Inject constructor(
             _state.update { it.copy(transitLoading = true, itineraries = emptyList(), selectedItinerary = null, exit = null, missedArrival = false, error = null) }
             try {
                 val arrival = _state.value.arrivalAtMs
+                // 電車に乗っている（速く動いている）なら、乗っている電車を探して次の駅から探す
+                val s0 = _state.value
+                val onTrain = if ((s0.mySpeedMps ?: 0f) >= RIDING_SPEED_MPS) {
+                    runCatching { transitRoutes.currentTrip(from, s0.myBearing, System.currentTimeMillis()) }
+                        .getOrElse { if (it is CancellationException) throw it else null }
+                } else null
+                val fromStop = onTrain?.nextStop?.stopId
+                _state.update { it.copy(onTrain = onTrain) }
                 // その人の早歩きのテンポでも発車に間に合わない便は出さない
                 fun notPast(list: List<TransitItinerary>) = list.filter { catchable(it) }
                 var missed = false
                 var found = if (arrival != null) {
                     // 到着希望時刻に間に合う便は、なるべく遅く出発する（待ち時間が短い）ものから
-                    notPast(runCatching { transitRoutes.plan(from, dest.point, arrival, arriveBy = true) }
+                    notPast(runCatching { transitRoutes.plan(from, dest.point, arrival, arriveBy = true, withBus = _state.value.withBus, fromStopId = fromStop) }
                         .getOrElse { if (it is RouteNotFoundException) emptyList() else throw it })
                         .sortedByDescending { it.startMs }
                 } else emptyList()
@@ -280,12 +306,17 @@ class NavSetupViewModel @Inject constructor(
                     // 間に合う便がない（または到着希望なし）: 今から出て最も早く着く便から
                     missed = arrival != null
                     // 少し前の時刻から探し、早歩きなら乗れる電車も候補に入れる
-                    found = notPast(transitRoutes.plan(from, dest.point, System.currentTimeMillis() - HURRY_LOOKBACK_MS, arriveBy = false))
+                    // 乗っている電車なら、その電車が次の駅に着く時刻から探す
+                    val departFrom = onTrain?.let { it.nextArrivalMs - 60_000L } ?: (System.currentTimeMillis() - HURRY_LOOKBACK_MS)
+                    found = notPast(transitRoutes.plan(from, dest.point, departFrom, arriveBy = false, withBus = _state.value.withBus, fromStopId = fromStop))
                         .sortedBy { it.endMs }
                     if (found.isEmpty()) throw RouteNotFoundException("今から乗れる電車のルートが見つかりませんでした")
                 }
+                // 今乗っている電車のまま行けるルートを先頭に
+                if (onTrain != null) found = found.sortedBy { it.rides.firstOrNull()?.tripId != onTrain.tripId }
                 found = found.take(MAX_ITINERARIES)
-                _state.update { it.copy(itineraries = found, selectedItinerary = 0, missedArrival = missed) }
+                _state.update { it.copy(itineraries = found, selectedItinerary = 0, missedArrival = missed, fares = emptyMap()) }
+                fetchFares(found)
                 recomputePlan()
                 fetchExit()
             } catch (e: CancellationException) {
@@ -298,15 +329,32 @@ class NavSetupViewModel @Inject constructor(
         }
     }
 
-    /** 降りる駅の出口のうち、目的地にいちばん近いものを探す */
+    /** 候補ごとの運賃を調べる（ODPT のキーがなければ何もしない） */
+    private fun fetchFares(list: List<TransitItinerary>) {
+        fareJob?.cancel()
+        _state.update { it.copy(faresAvailable = fares.available) }
+        if (!fares.available) return
+        fareJob = viewModelScope.launch {
+            list.forEachIndexed { i, itin ->
+                val fare = runCatching { fares.fare(itin) }.getOrElse { if (it is CancellationException) throw it else null }
+                    ?: return@forEachIndexed
+                _state.update { if (it.itineraries.getOrNull(i) == itin) it.copy(fares = it.fares + (i to fare)) else it }
+            }
+        }
+    }
+
+    /** 降りる駅の出口のうち、目的地にいちばん近いものを探す（バス停には出口がない） */
     private fun fetchExit() {
         val s = _state.value
+        if (s.itinerary?.rides?.lastOrNull()?.bus == true) return
         val station = s.itinerary?.rides?.lastOrNull()?.to?.point ?: return
         val dest = s.destination?.point ?: return
         exitJob?.cancel()
         exitJob = viewModelScope.launch {
+            // 出入口のデータがなければ、目的地の方向から「駅の南側の出口」のように目安を出す
             val exit = runCatching { stationExits.exitsNear(station) }.getOrNull()
                 ?.minByOrNull { it.point.distanceTo(dest) }
+                ?: StationExit.estimate(station, dest)
             _state.update { if (it.itinerary?.rides?.lastOrNull()?.to?.point == station) it.copy(exit = exit) else it }
         }
     }
@@ -335,7 +383,7 @@ class NavSetupViewModel @Inject constructor(
         if (s.transit) {
             val itinerary = s.itinerary!!
             navigation.startTransit(
-                TransitTrip(itinerary, s.destination!!, s.arrivalAtMs ?: itinerary.endMs, s.exit),
+                TransitTrip(itinerary, s.destination!!, s.arrivalAtMs ?: itinerary.endMs, s.exit, s.selectedItinerary?.let { s.fares[it] }),
                 s.strideM,
                 calibratedStride = calibrated,
             )
@@ -431,6 +479,8 @@ class NavSetupViewModel @Inject constructor(
         const val START_GRACE_MS = 60_000L
         /** 検索結果の歩き出す時刻が、今より少し前までなら出す */
         const val DEPART_GRACE_MS = 30_000L
+        /** これより速く動いていれば電車に乗っているとみなす（m/s、約 25 km/h） */
+        const val RIDING_SPEED_MPS = 7f
         /** 今から出る便を探すとき、この分だけ前の時刻から探す（早歩きなら乗れる便のため） */
         const val HURRY_LOOKBACK_MS = 15 * 60_000L
         const val REFRESH_MS = 15_000L

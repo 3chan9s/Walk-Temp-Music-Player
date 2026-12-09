@@ -1,13 +1,17 @@
 package com.beatwalk.app.di
 
 import com.beatwalk.app.BuildConfig
+import com.beatwalk.app.data.nav.FareRepository
 import com.beatwalk.app.data.nav.PlaceSearchRepository
+import com.beatwalk.app.data.nav.odpt.OdptApi
+import com.beatwalk.app.data.nav.odpt.OdptFareRepository
 import com.beatwalk.app.data.nav.RouteRepository
 import com.beatwalk.app.data.nav.StationExitRepository
 import com.beatwalk.app.data.nav.TransitRouteRepository
 import com.beatwalk.app.data.nav.osm.NominatimApi
 import com.beatwalk.app.data.nav.osm.NominatimPlaceSearch
 import com.beatwalk.app.data.nav.osm.NominatimStationExits
+import com.beatwalk.app.data.nav.osm.WikidataApi
 import com.beatwalk.app.data.nav.osm.OsrmApi
 import com.beatwalk.app.data.nav.osm.OsrmRouteRepository
 import com.beatwalk.app.data.nav.osm.TransitousApi
@@ -51,6 +55,10 @@ abstract class NavModule {
     @Binds
     abstract fun bindStationExits(impl: NominatimStationExits): StationExitRepository
 
+    @Binds
+    @Singleton
+    abstract fun bindFares(impl: OdptFareRepository): FareRepository
+
     companion object {
         /** アプリ名とバージョンだけを含む（個人情報は入れない） */
         val USER_AGENT = "BeatWalk/${BuildConfig.VERSION_NAME} (Android; ${BuildConfig.APPLICATION_ID})"
@@ -90,5 +98,25 @@ abstract class NavModule {
             .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
             .build()
             .create(TransitousApi::class.java)
+
+        /** 場所の検索の補い（Wikidata） */
+        @Provides
+        @Singleton
+        fun provideWikidataApi(@OsmHttpClient client: OkHttpClient, json: Json): WikidataApi = Retrofit.Builder()
+            .baseUrl("https://www.wikidata.org/")
+            .client(client)
+            .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
+            .build()
+            .create(WikidataApi::class.java)
+
+        /** 運賃（公共交通オープンデータセンター）。キーは URL の acl:consumerKey で渡す */
+        @Provides
+        @Singleton
+        fun provideOdptApi(@OsmHttpClient client: OkHttpClient, json: Json): OdptApi = Retrofit.Builder()
+            .baseUrl("https://api.odpt.org/")
+            .client(client)
+            .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
+            .build()
+            .create(OdptApi::class.java)
     }
 }
