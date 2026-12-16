@@ -78,6 +78,8 @@ data class NavSetupUiState(
     val fares: Map<Int, com.beatwalk.app.data.nav.ItineraryFare> = emptyMap(),
     /** 運賃を調べられるか（ODPT のキーが設定されているか） */
     val faresAvailable: Boolean = false,
+    /** 候補ごとの運行情報（遅れ・運転見合わせなど） */
+    val alerts: Map<Int, List<com.beatwalk.app.data.nav.LineAlert>> = emptyMap(),
     val itineraries: List<TransitItinerary> = emptyList(),
     val selectedItinerary: Int? = null,
     val transitLoading: Boolean = false,
@@ -111,9 +113,15 @@ class NavSetupViewModel @Inject constructor(
     private val navigation: NavigationEngine,
     private val transitRoutes: TransitRouteRepository,
     private val exitAwarePlanner: com.beatwalk.app.data.nav.ExitAwareTransitPlanner,
+    googleKeys: com.beatwalk.app.data.nav.google.GoogleMapsKeyStore,
     private val stationExits: StationExitRepository,
     private val fares: com.beatwalk.app.data.nav.FareRepository,
+    private val trainInfo: com.beatwalk.app.data.nav.TrainInfoRepository,
+    private val ekispertExits: com.beatwalk.app.data.nav.ekispert.EkispertExits,
 ) : ViewModel() {
+    /** Google Maps の API キー（設定されていれば Google を使う） */
+    val googleKey = googleKeys.key
+
 
     /** すでにナビ中なら設定画面ではなくナビ画面を開く */
     val navigationActive: Boolean get() = navigation.state.value.active
@@ -129,6 +137,7 @@ class NavSetupViewModel @Inject constructor(
     private var transitJob: Job? = null
     private var exitJob: Job? = null
     private var fareJob: Job? = null
+    private var alertJob: Job? = null
 
     init {
         startGps()
@@ -322,8 +331,9 @@ class NavSetupViewModel @Inject constructor(
                 // 今乗っている電車のまま行けるルートを先頭に
                 if (onTrain != null) found = found.sortedBy { it.rides.firstOrNull()?.tripId != onTrain.tripId }
                 found = found.take(MAX_ITINERARIES)
-                _state.update { it.copy(itineraries = found, selectedItinerary = 0, missedArrival = missed, fares = emptyMap()) }
+                _state.update { it.copy(itineraries = found, selectedItinerary = 0, missedArrival = missed, fares = emptyMap(), alerts = emptyMap()) }
                 fetchFares(found)
+                fetchAlerts(found)
                 recomputePlan()
                 fetchExit()
             } catch (e: CancellationException) {
@@ -350,17 +360,41 @@ class NavSetupViewModel @Inject constructor(
         }
     }
 
+    /** 候補ごとに、乗る路線の運行情報（遅れなど）を調べる */
+    private fun fetchAlerts(list: List<TransitItinerary>) {
+        alertJob?.cancel()
+        if (!trainInfo.available) return
+        alertJob = viewModelScope.launch {
+            list.forEachIndexed { i, itin ->
+                val a = runCatching { trainInfo.alerts(itin) }.getOrElse { if (it is CancellationException) throw it else emptyList() }
+                if (a.isEmpty()) return@forEachIndexed
+                _state.update { if (it.itineraries.getOrNull(i) == itin) it.copy(alerts = it.alerts + (i to a)) else it }
+            }
+        }
+    }
+
     /** 降りる駅の出口のうち、目的地にいちばん近いものを探す（バス停には出口がない） */
     private fun fetchExit() {
         val s = _state.value
         if (s.itinerary?.rides?.lastOrNull()?.bus == true) return
-        val station = s.itinerary?.rides?.lastOrNull()?.to?.point ?: return
-        val dest = s.destination?.point ?: return
+        val stop = s.itinerary?.rides?.lastOrNull()?.to ?: return
+        val station = stop.point
+        val destPlace = s.destination ?: return
+        val dest = destPlace.point
         exitJob?.cancel()
         exitJob = viewModelScope.launch {
-            // 出入口のデータがなければ、目的地の方向から「駅の南側の出口」のように目安を出す
-            val exit = runCatching { stationExits.exitsNear(station) }.getOrNull()
-                ?.minByOrNull { it.point.distanceTo(dest) }
+            val osm = runCatching { stationExits.exitsNear(station) }.getOrElse { if (it is CancellationException) throw it else null }
+            // 駅すぱあとの出口案内に、目的地の名前・町名が書かれている出口があればそれ（例: 5 出口に「法政大学市ヶ谷田町校舎」）
+            val guided = runCatching { ekispertExits.exitFor(stop.name, station, destPlace) }
+                .getOrElse { if (it is CancellationException) throw it else null }
+                ?.let { e ->
+                    val label = com.beatwalk.app.data.nav.ekispert.ExitMatcher.label(e, destPlace.name)
+                    val same = osm?.let { com.beatwalk.app.data.nav.ekispert.ExitMatcher.sameAs(e, it) }
+                    StationExit(label, same?.point ?: station)
+                }
+            // なければ地図データで目的地にいちばん近い出口、それもなければ目的地の方向から「駅の南側の出口」のように目安
+            val exit = guided
+                ?: osm?.minByOrNull { it.point.distanceTo(dest) }
                 ?: StationExit.estimate(station, dest)
             _state.update { if (it.itinerary?.rides?.lastOrNull()?.to?.point == station) it.copy(exit = exit) else it }
         }
@@ -390,7 +424,8 @@ class NavSetupViewModel @Inject constructor(
         if (s.transit) {
             val itinerary = s.itinerary!!
             navigation.startTransit(
-                TransitTrip(itinerary, s.destination!!, s.arrivalAtMs ?: itinerary.endMs, s.exit, s.selectedItinerary?.let { s.fares[it] }),
+                TransitTrip(itinerary, s.destination!!, s.arrivalAtMs ?: itinerary.endMs, s.exit, s.selectedItinerary?.let { s.fares[it] },
+                    alerts = s.selectedItinerary?.let { s.alerts[it] }.orEmpty()),
                 s.strideM,
                 calibratedStride = calibrated,
             )

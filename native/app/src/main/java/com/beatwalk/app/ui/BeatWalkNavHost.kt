@@ -29,6 +29,7 @@ object Routes {
     const val CALIBRATION = "calibration"
     const val NAV_SETUP = "nav/setup"
     const val NAV = "nav/run"
+    const val HISTORY = "history"
 
     fun spotify(onboarding: Boolean) = "spotify?onboarding=$onboarding"
     fun playlist(id: String) = "playlist/${android.net.Uri.encode(id)}"
@@ -68,6 +69,7 @@ fun BeatWalkNavHost() {
                 onOpenSpotify = { nav.navigate(Routes.spotify(onboarding = false)) },
                 onOpenCalibration = { nav.navigate(Routes.CALIBRATION) },
                 onOpenNavigation = { nav.navigate(Routes.NAV_SETUP) },
+                onOpenHistory = { nav.navigate(Routes.HISTORY) },
             )
         }
         composable(Routes.BPM) {
@@ -91,6 +93,9 @@ fun BeatWalkNavHost() {
         }
         composable(Routes.SEARCH) {
             TrackSearchScreen(onBack = { nav.popBackStack() })
+        }
+        composable(Routes.HISTORY) {
+            com.beatwalk.app.ui.history.HistoryScreen(onBack = { nav.popBackStack() })
         }
         composable(Routes.CALIBRATION) {
             CalibrationScreen(onBack = { nav.popBackStack() })

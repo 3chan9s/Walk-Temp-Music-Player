@@ -255,14 +255,15 @@ interface MusicDao {
 @Database(
     entities = [
         TrackEntity::class, PlaylistEntity::class, PlaylistTrackCrossRef::class, PlayHistoryEntity::class,
-        CalibrationEntity::class, CalibrationRunEntity::class,
+        CalibrationEntity::class, CalibrationRunEntity::class, WalkSessionEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = true,
 )
 abstract class BeatWalkDatabase : RoomDatabase() {
     abstract fun musicDao(): MusicDao
     abstract fun calibrationDao(): CalibrationDao
+    abstract fun walkHistoryDao(): WalkHistoryDao
 
     companion object {
         /** v2: tracks.isrc を追加 */
@@ -273,6 +274,14 @@ abstract class BeatWalkDatabase : RoomDatabase() {
         }
 
         /** v3: キャリブレーション結果（calibrations / calibration_runs）を追加 */
+        /** v4: 歩いた記録（walk_sessions）を追加 */
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS `walk_sessions` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `startedAt` INTEGER NOT NULL, `endedAt` INTEGER NOT NULL, `walkingMs` INTEGER NOT NULL, `steps` INTEGER NOT NULL, `distanceM` REAL NOT NULL, `avgBpm` REAL, `mode` TEXT NOT NULL, `destination` TEXT, `targetArrivalAt` INTEGER, `arrivedAt` INTEGER, `tracksPlayed` INTEGER NOT NULL)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_walk_sessions_startedAt` ON `walk_sessions` (`startedAt`)")
+            }
+        }
+
         val MIGRATION_2_3 = object : Migration(2, 3) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL(

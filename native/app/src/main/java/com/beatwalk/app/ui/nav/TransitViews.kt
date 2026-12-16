@@ -68,6 +68,8 @@ fun ItineraryList(
     onDetail: ((Int) -> Unit)? = null,
     /** 候補ごとの運賃（候補の番号 → 運賃） */
     fares: Map<Int, com.beatwalk.app.data.nav.ItineraryFare> = emptyMap(),
+    /** 候補ごとの運行情報（遅れなど） */
+    alerts: Map<Int, List<com.beatwalk.app.data.nav.LineAlert>> = emptyMap(),
     /** 今乗っている電車の ID（乗っていなければ null） */
     currentTripId: String? = null,
 ) {
@@ -165,6 +167,8 @@ fun ItineraryList(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                // 遅れ・運転見合わせなど（ふだんと違うときだけ）
+                alerts[i].orEmpty().forEach { a -> AlertText(a) }
                 // 所要時間の内訳（徒歩は灰色、電車は路線の色）
                 LegColorStrip(it, Modifier.padding(vertical = 4.dp))
                 // 乗る駅 → 乗換駅 → 降りる駅、右に「詳細」
@@ -191,6 +195,7 @@ fun ItineraryDetailSheet(
     exit: StationExit?,
     fare: com.beatwalk.app.data.nav.ItineraryFare? = null,
     currentTripId: String? = null,
+    alerts: List<com.beatwalk.app.data.nav.LineAlert> = emptyList(),
     onDismiss: () -> Unit,
 ) {
     // 画面いっぱいにせず、上を少し空けて後ろの地図が見えるようにする（高さは画面の 80% まで）
@@ -214,7 +219,7 @@ fun ItineraryDetailSheet(
             fareSummary(itinerary, fare)?.let {
                 Text(it, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
             }
-            ItinerarySteps(itinerary, exit, expandStops = true, fare = fare, currentTripId = currentTripId)
+            ItinerarySteps(itinerary, exit, expandStops = true, fare = fare, currentTripId = currentTripId, alerts = alerts)
             HorizontalDivider()
             TransitAttribution()
         }
@@ -312,6 +317,18 @@ fun stationChain(it: TransitItinerary): String {
  * 運賃の短い表示: 「IC 178円」。一部の会社・バスの運賃が分からなければ「運賃 178円＋不明分」。
  * 運賃を調べていなければ null
  */
+/** 「⚠ 半蔵門線：人身事故の影響で…」。文は省略せず折り返して全部出す */
+@Composable
+fun AlertText(a: com.beatwalk.app.data.nav.LineAlert, modifier: Modifier = Modifier) {
+    Text(
+        "⚠ ${a.lineName}：${a.text}",
+        style = MaterialTheme.typography.bodySmall,
+        fontWeight = FontWeight.SemiBold,
+        color = HURRY_COLOR,
+        modifier = modifier.padding(vertical = 2.dp),
+    )
+}
+
 fun fareSummary(itinerary: TransitItinerary, fare: com.beatwalk.app.data.nav.ItineraryFare?): String? {
     fare ?: return null
     if (fare.parts.isEmpty()) return null

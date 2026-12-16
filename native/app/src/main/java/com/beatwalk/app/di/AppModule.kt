@@ -107,7 +107,7 @@ object AppModule {
     @Singleton
     fun provideDatabase(@ApplicationContext context: Context): BeatWalkDatabase =
         Room.databaseBuilder(context, BeatWalkDatabase::class.java, "beatwalk.db")
-            .addMigrations(BeatWalkDatabase.MIGRATION_1_2, BeatWalkDatabase.MIGRATION_2_3)
+            .addMigrations(BeatWalkDatabase.MIGRATION_1_2, BeatWalkDatabase.MIGRATION_2_3, BeatWalkDatabase.MIGRATION_3_4)
             .build()
 
     @Provides
@@ -115,4 +115,7 @@ object AppModule {
 
     @Provides
     fun provideCalibrationDao(db: BeatWalkDatabase): CalibrationDao = db.calibrationDao()
+
+    @Provides
+    fun provideWalkHistoryDao(db: BeatWalkDatabase): com.beatwalk.app.data.local.WalkHistoryDao = db.walkHistoryDao()
 }

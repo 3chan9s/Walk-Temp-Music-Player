@@ -64,6 +64,7 @@ fun HomeScreen(
     onOpenSpotify: () -> Unit,
     onOpenCalibration: () -> Unit,
     onOpenNavigation: () -> Unit,
+    onOpenHistory: () -> Unit,
     vm: HomeViewModel = hiltViewModel(),
 ) {
     val authState by vm.authState.collectAsStateWithLifecycle()
@@ -125,8 +126,8 @@ fun HomeScreen(
             ModeCard(
                 icon = Icons.Filled.History,
                 title = "履歴・統計",
-                description = "歩行セッション履歴（Phase 5 で実装予定）",
-                enabled = false,
+                description = "歩いた記録、歩いた時間・距離・テンポ、よく流れた曲",
+                onClick = onOpenHistory,
             )
             ModeCard(
                 icon = Icons.Filled.Link,

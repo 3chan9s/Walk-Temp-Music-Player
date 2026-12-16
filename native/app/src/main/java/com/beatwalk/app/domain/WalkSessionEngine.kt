@@ -79,6 +79,7 @@ class WalkSessionEngine @Inject constructor(
     private val player: SpotifyPlayerController,
     @ApplicationScope private val scope: CoroutineScope,
     private val briskTempo: BriskTempoRepository,
+    private val recorder: com.beatwalk.app.domain.history.WalkRecorder,
 ) {
     /** 1 分以上安定して歩けたテンポから、その人の早歩きのテンポを覚える */
     private val briskLearner = BriskTempoLearner()
@@ -165,6 +166,7 @@ class WalkSessionEngine @Inject constructor(
                 startedAtMs = System.currentTimeMillis(),
             )
         }
+        recorder.begin(System.currentTimeMillis())
         updateMeasurement()
         playerJob = scope.launch {
             player.nowPlaying.filterNotNull().distinctUntilChangedBy { it.uri }.collect { onTrackChanged(it) }
@@ -217,6 +219,7 @@ class WalkSessionEngine @Inject constructor(
         playerJob?.cancel()
         playerJob = null
         provisionalSelection = false
+        recorder.end(System.currentTimeMillis(), _state.value.steps)
         _state.update { it.copy(running = false, autoPaused = false, provisional = false) }
         // 画面が表示されていれば、停止後も再生前の計測は続ける
         updateMeasurement()
@@ -285,6 +288,7 @@ class WalkSessionEngine @Inject constructor(
         briskLearner.onSample(now, walkingBpm)?.let { briskTempo.record(it) }
         if (!s.manualMode && walkingBpm == null) _state.update { it.copy(walking = false, cadence = null) }
         if (!s.running) return@withLock
+        recorder.sample(now, walkingBpm)
 
         // ナビゲーション中: 必要 BPM で選曲する。信号待ちなどで止まっても音楽は止めない
         targetBpmOverride?.let { target ->
@@ -387,6 +391,7 @@ class WalkSessionEngine @Inject constructor(
         val ok = safely { if (immediate) player.play(uri) else player.queue(uri) }
         if (!ok) return false
         music.recordPlay(selection.track.id, bpm)
+        recorder.trackPlayed()
         if (immediate) {
             currentTrackUri = uri
             currentTrackBpm = selection.track.bpm.toDouble()

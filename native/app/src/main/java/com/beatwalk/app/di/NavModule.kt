@@ -34,6 +34,11 @@ import javax.inject.Singleton
 @Retention(AnnotationRetention.BINARY)
 annotation class OsmHttpClient
 
+/** Google Maps Platform 用の OkHttpClient（アプリの識別ヘッダー付き） */
+@Qualifier
+@Retention(AnnotationRetention.BINARY)
+annotation class GoogleHttpClient
+
 /**
  * ナビゲーションの地図・検索・経路の提供元。
  * Google Maps に替えるときは、Google 版の PlaceSearchRepository / RouteRepository を作り、
@@ -43,17 +48,21 @@ annotation class OsmHttpClient
 @InstallIn(SingletonComponent::class)
 abstract class NavModule {
 
+    // Google Maps の API キーが設定されていれば Google、なければ OpenStreetMap 系（Nominatim・OSRM・Transitous）
     @Binds
-    abstract fun bindPlaceSearch(impl: NominatimPlaceSearch): PlaceSearchRepository
+    abstract fun bindPlaceSearch(impl: com.beatwalk.app.data.nav.google.SwitchingPlaceSearch): PlaceSearchRepository
 
     @Binds
-    abstract fun bindRoute(impl: OsrmRouteRepository): RouteRepository
+    abstract fun bindRoute(impl: com.beatwalk.app.data.nav.google.SwitchingRouteRepository): RouteRepository
 
     @Binds
-    abstract fun bindTransit(impl: TransitousRouteRepository): TransitRouteRepository
+    abstract fun bindTransit(impl: com.beatwalk.app.data.nav.google.SwitchingTransitRepository): TransitRouteRepository
 
     @Binds
     abstract fun bindStationExits(impl: NominatimStationExits): StationExitRepository
+
+    @Binds
+    abstract fun bindTrainInfo(impl: com.beatwalk.app.data.nav.odpt.OdptTrainInfoRepository): com.beatwalk.app.data.nav.TrainInfoRepository
 
     @Binds
     @Singleton
@@ -98,6 +107,52 @@ abstract class NavModule {
             .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
             .build()
             .create(TransitousApi::class.java)
+
+        /** Google Maps Platform（使う人が自分のキーを入れたときだけ） */
+        private val googleJson = Json {
+            ignoreUnknownKeys = true
+            explicitNulls = false
+            encodeDefaults = true
+        }
+
+        @Provides
+        @Singleton
+        @GoogleHttpClient
+        fun provideGoogleClient(
+            @PlainHttpClient base: OkHttpClient,
+            headers: com.beatwalk.app.data.nav.google.GoogleAndroidHeaders,
+        ): OkHttpClient = base.newBuilder().addInterceptor(headers).build()
+
+        @Provides
+        @Singleton
+        fun provideGooglePlacesApi(@GoogleHttpClient client: OkHttpClient): com.beatwalk.app.data.nav.google.GooglePlacesApi =
+            Retrofit.Builder()
+                .baseUrl("https://places.googleapis.com/")
+                .client(client)
+                .addConverterFactory(googleJson.asConverterFactory("application/json".toMediaType()))
+                .build()
+                .create(com.beatwalk.app.data.nav.google.GooglePlacesApi::class.java)
+
+        @Provides
+        @Singleton
+        fun provideGoogleRoutesApi(@GoogleHttpClient client: OkHttpClient): com.beatwalk.app.data.nav.google.GoogleRoutesApi =
+            Retrofit.Builder()
+                .baseUrl("https://routes.googleapis.com/")
+                .client(client)
+                .addConverterFactory(googleJson.asConverterFactory("application/json".toMediaType()))
+                .build()
+                .create(com.beatwalk.app.data.nav.google.GoogleRoutesApi::class.java)
+
+        /** 駅すぱあと（出口の案内。フリープラン） */
+        @Provides
+        @Singleton
+        fun provideEkispertApi(@PlainHttpClient client: OkHttpClient, json: Json): com.beatwalk.app.data.nav.ekispert.EkispertApi =
+            Retrofit.Builder()
+                .baseUrl("https://api.ekispert.jp/")
+                .client(client)
+                .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
+                .build()
+                .create(com.beatwalk.app.data.nav.ekispert.EkispertApi::class.java)
 
         /** 場所の検索の補い（Wikidata） */
         @Provides

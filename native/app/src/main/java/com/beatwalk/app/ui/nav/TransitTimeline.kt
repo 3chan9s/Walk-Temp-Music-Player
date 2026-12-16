@@ -77,6 +77,8 @@ fun ItinerarySteps(
     fare: ItineraryFare? = null,
     /** 今乗っている電車の ID。最初の電車がそれなら「そのまま乗車」と出す */
     currentTripId: String? = null,
+    /** 乗る路線の運行情報（遅れなど） */
+    alerts: List<com.beatwalk.app.data.nav.LineAlert> = emptyList(),
 ) {
     val rides = itinerary.rides
     if (rides.isEmpty()) return
@@ -144,7 +146,10 @@ fun ItinerarySteps(
                 }
             }
             // 電車の区間
-            TimelineRow(below = seg) { RideInfo(ride, expandStops) }
+            TimelineRow(below = seg) {
+                alerts.filter { it.rideIndex == k }.forEach { AlertText(it) }
+                RideInfo(ride, expandStops)
+            }
         }
 
         // 降りる駅と出口
@@ -277,7 +282,7 @@ private fun RideInfo(ride: TransitRideLeg, expandStops: Boolean) {
     }
     platformGuide(ride)?.let { IconLine(if (ride.bus) Icons.Filled.DirectionsBus else Icons.Filled.Train, it) }
     Text(
-        "乗車 ${minutes(ride.endMs - ride.startMs)} 分" + if (ride.stops.isNotEmpty()) "・途中 ${ride.stops.size} 駅" else "",
+        "乗車 ${minutes(ride.endMs - ride.startMs)} 分" + if (ride.intermediateStops > 0) "・途中 ${ride.intermediateStops} 駅" else "",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )

@@ -29,6 +29,13 @@ interface OdptApi {
 
     @GET("api/v4/odpt:Station")
     suspend fun station(@QueryMap query: Map<String, String>): List<JsonObject>
+
+    /** 運行情報（遅れ・運転見合わせなど） */
+    @GET("api/v4/odpt:TrainInformation")
+    suspend fun trainInformation(@QueryMap query: Map<String, String>): List<JsonObject>
+
+    @GET("api/v4/odpt:Railway")
+    suspend fun railway(@QueryMap query: Map<String, String>): List<JsonObject>
 }
 
 class OdptFareRepository @Inject constructor(

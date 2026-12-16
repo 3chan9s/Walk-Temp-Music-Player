@@ -48,6 +48,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -99,6 +100,10 @@ fun NavSetupScreen(onBack: () -> Unit, onStarted: () -> Unit, vm: NavSetupViewMo
         if (!granted) launcher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
     }
 
+    var googleDialog by remember { mutableStateOf(false) }
+    val googleOn = vm.googleKey.collectAsState().value != null
+    if (googleDialog) GoogleMapsKeyDialog(onDismiss = { googleDialog = false })
+
     // 2 段階: ① 目的地を選んで「ここに決定」 → ② 行き方（徒歩・電車）と到着時刻を選んで「ナビを開始」
     BackHandler(enabled = ui.confirmed) { vm.changeDestination() }
     Scaffold(
@@ -106,7 +111,9 @@ fun NavSetupScreen(onBack: () -> Unit, onStarted: () -> Unit, vm: NavSetupViewMo
             BackTopBar(
                 title = if (ui.confirmed) "行き方を選ぶ" else "目的地を選ぶ",
                 onBack = { if (ui.confirmed) vm.changeDestination() else onBack() },
-            )
+            ) {
+                TextButton(onClick = { googleDialog = true }) { Text(if (googleOn) "Google: 使用中" else "Google Maps") }
+            }
         },
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
@@ -458,6 +465,7 @@ private fun TransitSection(ui: NavSetupUiState, vm: NavSetupViewModel) {
                 hurryBpm = { itin -> if (vm.needsHurry(itin)) vm.stationPlanFor(itin)?.requiredBpm?.roundToInt() else null },
                 onDetail = { i -> detail = i },
                 fares = ui.fares,
+                alerts = ui.alerts,
                 currentTripId = ui.onTrain?.tripId,
             )
             detail?.let { i ->
@@ -468,6 +476,7 @@ private fun TransitSection(ui: NavSetupUiState, vm: NavSetupViewModel) {
                         if (i == ui.selectedItinerary) ui.exit
                         else ui.destination?.let { d -> com.beatwalk.app.data.nav.StationExit.estimate(itin.rides.last().to.point, d.point) },
                         fare = ui.fares[i],
+                        alerts = ui.alerts[i].orEmpty(),
                         currentTripId = ui.onTrain?.tripId,
                     ) { detail = null }
                 }

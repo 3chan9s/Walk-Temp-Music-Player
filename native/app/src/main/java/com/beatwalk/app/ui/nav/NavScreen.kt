@@ -287,7 +287,7 @@ private fun BottomPanel(
         if (trip != null) {
             var showDetail by remember { mutableStateOf(false) }
             OutlinedButton(onClick = { showDetail = true }, modifier = Modifier.fillMaxWidth()) { Text("経路の詳細を見る") }
-            if (showDetail) ItineraryDetailSheet(trip.itinerary, trip.exit, trip.fare) { showDetail = false }
+            if (showDetail) ItineraryDetailSheet(trip.itinerary, trip.exit, trip.fare, alerts = trip.alerts) { showDetail = false }
         }
 
         // 残り距離 / 到着希望まで / 到着予想
@@ -348,7 +348,7 @@ private fun RidingPanel(
         }
         var showDetail by remember { mutableStateOf(false) }
         TextButton(onClick = { showDetail = true }) { Text("経路の詳細を見る（途中の駅・乗り換え）") }
-        if (showDetail) ItineraryDetailSheet(trip.itinerary, trip.exit, trip.fare) { showDetail = false }
+        if (showDetail) ItineraryDetailSheet(trip.itinerary, trip.exit, trip.fare, alerts = trip.alerts) { showDetail = false }
         Text(
             "降りる駅の近くで止まると、自動で目的地までのナビに切り替わります",
             style = MaterialTheme.typography.bodySmall,

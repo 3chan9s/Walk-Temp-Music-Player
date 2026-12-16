@@ -90,6 +90,12 @@ spotify.clientId=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 odpt.consumerKey=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 ```
 
+降りる駅の出口を、出口の案内（方面・近くの施設）から選ぶには、駅すぱあと API（フリープラン）のアクセスキーも書きます（任意）。
+
+```properties
+ekispert.key=xxxxxxxxxxxxxxxx
+```
+
 ### 3. ビルド
 
 JDK 21 が必要です（Android Studio 同梱の JBR 25 では Gradle 8.14 が動きません）。

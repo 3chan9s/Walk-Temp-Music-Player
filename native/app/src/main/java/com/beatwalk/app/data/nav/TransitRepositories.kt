@@ -56,8 +56,10 @@ data class TransitRideLeg(
     val agency: String? = null,
     /** 時刻表データの列車 ID（今乗っている電車と同じかを調べる） */
     val tripId: String? = null,
+    /** 途中の駅の数（駅名が分からず数だけ分かるとき。Google のルート） */
+    val stopCount: Int? = null,
 ) : TransitLeg {
-    val intermediateStops: Int get() = stops.size
+    val intermediateStops: Int get() = if (stops.isNotEmpty()) stops.size else stopCount ?: 0
 }
 
 /** 電車を使ったルートの候補 1 件 */
@@ -180,6 +182,18 @@ interface FareRepository {
     /** 運賃を調べられるか（ODPT のキーが設定されているか） */
     val available: Boolean
     suspend fun fare(itinerary: TransitItinerary): ItineraryFare
+}
+
+/**
+ * 乗る路線の運行情報（遅れ・運転見合わせなど、ふだんと違うときだけ）
+ * @param rideIndex [TransitItinerary.rides] の何番目の電車か
+ */
+data class LineAlert(val rideIndex: Int, val lineName: String, val text: String)
+
+/** 運行情報（現在は ODPT。提供している会社だけ） */
+interface TrainInfoRepository {
+    val available: Boolean
+    suspend fun alerts(itinerary: TransitItinerary): List<LineAlert>
 }
 
 /** 駅の出入口の検索（OpenStreetMap の出入口データ。番号の付いていない駅もある） */

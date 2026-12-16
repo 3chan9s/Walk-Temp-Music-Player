@@ -99,6 +99,8 @@ data class TransitTrip(
     val exit: StationExit?,
     /** 運賃（分からなければ null） */
     val fare: com.beatwalk.app.data.nav.ItineraryFare? = null,
+    /** 乗る路線の運行情報（遅れなど） */
+    val alerts: List<com.beatwalk.app.data.nav.LineAlert> = emptyList(),
 ) {
     val firstRide: TransitRideLeg get() = itinerary.rides.first()
     val lastRide: TransitRideLeg get() = itinerary.rides.last()
@@ -141,6 +143,7 @@ class NavigationEngine @Inject constructor(
     private val calibration: CalibrationRepository,
     private val briskTempo: BriskTempoRepository,
     @ApplicationScope private val scope: CoroutineScope,
+    private val recorder: com.beatwalk.app.domain.history.WalkRecorder,
 ) {
     private val _state = MutableStateFlow(NavState())
     val state: StateFlow<NavState> = _state.asStateFlow()
@@ -180,6 +183,7 @@ class NavigationEngine @Inject constructor(
             arrivalAtMs = arrivalAtMs,
             strideM = strideM,
         )
+        recorder.setNavigation(com.beatwalk.app.data.local.WalkMode.NAV, destination.name, arrivalAtMs)
         startSession(calibratedStride)
         beginWalk(route)
     }
@@ -189,6 +193,7 @@ class NavigationEngine @Inject constructor(
      * 乗る駅までは発車時刻に間に合うテンポ、乗車中はテンポ連動なし、降りた駅からは到着希望時刻に間に合うテンポで選曲する。
      */
     fun startTransit(trip: TransitTrip, strideM: Double, calibratedStride: Double? = null) {
+        recorder.setNavigation(com.beatwalk.app.data.local.WalkMode.TRANSIT, trip.destination.name, trip.arrivalAtMs)
         val walk = trip.itinerary.walkBefore
         val station = Place(stopName(trip.firstRide.from.name, trip.firstRide.bus), trip.firstRide.lineName, trip.firstRide.from.point)
         _state.value = NavState(
@@ -333,6 +338,7 @@ class NavigationEngine @Inject constructor(
         finishLearning()
         walk.setTargetBpm(null)
         walk.stop()
+        recorder.clearNavigation()
         _state.update { it.copy(active = false) }
     }
 
@@ -433,6 +439,7 @@ class NavigationEngine @Inject constructor(
         val destinationPoint = s.destination?.point
         if (progress.remainingM <= ARRIVED_M || (destinationPoint != null && point.distanceTo(destinationPoint) <= ARRIVED_M)) {
             _state.update { it.copy(arrived = true, message = "目的地に到着しました") }
+            recorder.markArrived(System.currentTimeMillis())
             walk.setTargetBpm(null)
             if (!s.arrivalNoticed) scope.launch { fadeOutAndStopMusic() }
             stopJobs()
