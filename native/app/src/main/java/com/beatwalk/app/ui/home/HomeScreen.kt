@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.LibraryMusic
@@ -67,6 +68,7 @@ fun SettingsScreen(
     onOpenSpotify: () -> Unit,
     onOpenCalibration: () -> Unit,
     onOpenHistory: () -> Unit,
+    onOpenHelp: () -> Unit,
     vm: HomeViewModel = hiltViewModel(),
 ) {
     val authState by vm.authState.collectAsStateWithLifecycle()
@@ -87,6 +89,12 @@ fun SettingsScreen(
                 AuthState.LoggedOut -> WarningCard("Spotify 未連携です。「Spotify 連携」からログインしてください。")
                 else -> Unit
             }
+            ModeCard(
+                icon = Icons.AutoMirrored.Filled.HelpOutline,
+                title = "使い方ガイド",
+                description = "BPM 連動・ナビ・各機能の使い方と、うまく動かないとき",
+                onClick = onOpenHelp,
+            )
             ModeCard(
                 icon = Icons.Filled.Straighten,
                 title = "キャリブレーション",

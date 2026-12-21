@@ -32,6 +32,7 @@ object Routes {
     const val NAV = "nav/run"
     const val HISTORY = "history"
     const val SETTINGS = "settings"
+    const val HELP = "help"
 
     fun spotify(onboarding: Boolean) = "spotify?onboarding=$onboarding"
     fun playlist(id: String) = "playlist/${android.net.Uri.encode(id)}"
@@ -80,7 +81,11 @@ fun BeatWalkNavHost() {
                 onOpenSpotify = { nav.navigate(Routes.spotify(onboarding = false)) },
                 onOpenCalibration = { nav.navigate(Routes.CALIBRATION) },
                 onOpenHistory = { nav.navigate(Routes.HISTORY) },
+                onOpenHelp = { nav.navigate(Routes.HELP) },
             )
+        }
+        composable(Routes.HELP) {
+            com.beatwalk.app.ui.help.HelpScreen(onBack = { nav.popBackStack() })
         }
         composable(Routes.BPM) {
             BpmScreen(
