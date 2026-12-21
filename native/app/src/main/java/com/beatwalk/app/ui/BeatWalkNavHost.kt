@@ -8,7 +8,8 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.beatwalk.app.ui.bpm.BpmScreen
 import com.beatwalk.app.ui.calibration.CalibrationScreen
-import com.beatwalk.app.ui.home.HomeScreen
+import com.beatwalk.app.ui.home.MainScreen
+import com.beatwalk.app.ui.home.SettingsScreen
 import com.beatwalk.app.ui.nav.NavScreen
 import com.beatwalk.app.ui.nav.NavSetupScreen
 import com.beatwalk.app.ui.playlists.PlaylistDetailScreen
@@ -30,6 +31,7 @@ object Routes {
     const val NAV_SETUP = "nav/setup"
     const val NAV = "nav/run"
     const val HISTORY = "history"
+    const val SETTINGS = "settings"
 
     fun spotify(onboarding: Boolean) = "spotify?onboarding=$onboarding"
     fun playlist(id: String) = "playlist/${android.net.Uri.encode(id)}"
@@ -62,13 +64,21 @@ fun BeatWalkNavHost() {
                 },
             )
         }
+        // アプリを開いたときの画面（BPM 連動 / ナビを切り替える）
         composable(Routes.HOME) {
-            HomeScreen(
-                onOpenBpm = { nav.navigate(Routes.BPM) },
+            MainScreen(
+                onOpenSettings = { nav.navigate(Routes.SETTINGS) },
+                onOpenPlaylists = { nav.navigate(Routes.PLAYLISTS) },
+                onOpenSpotify = { nav.navigate(Routes.spotify(onboarding = false)) },
+                onNavStarted = { nav.navigate(Routes.NAV) { launchSingleTop = true } },
+            )
+        }
+        composable(Routes.SETTINGS) {
+            SettingsScreen(
+                onBack = { nav.popBackStack() },
                 onOpenPlaylists = { nav.navigate(Routes.PLAYLISTS) },
                 onOpenSpotify = { nav.navigate(Routes.spotify(onboarding = false)) },
                 onOpenCalibration = { nav.navigate(Routes.CALIBRATION) },
-                onOpenNavigation = { nav.navigate(Routes.NAV_SETUP) },
                 onOpenHistory = { nav.navigate(Routes.HISTORY) },
             )
         }

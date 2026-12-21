@@ -30,6 +30,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -56,61 +59,34 @@ class HomeViewModel @Inject constructor(
     val session = engine.state
 }
 
-/** S-02 ホーム: モード選択 */
+/** 設定: BPM 連動・ナビ以外の機能（メイン画面の左上の歯車から開く） */
 @Composable
-fun HomeScreen(
-    onOpenBpm: () -> Unit,
+fun SettingsScreen(
+    onBack: () -> Unit,
     onOpenPlaylists: () -> Unit,
     onOpenSpotify: () -> Unit,
     onOpenCalibration: () -> Unit,
-    onOpenNavigation: () -> Unit,
     onOpenHistory: () -> Unit,
     vm: HomeViewModel = hiltViewModel(),
 ) {
     val authState by vm.authState.collectAsStateWithLifecycle()
-    val session by vm.session.collectAsStateWithLifecycle()
+    var googleDialog by remember { mutableStateOf(false) }
+    if (googleDialog) com.beatwalk.app.ui.nav.GoogleMapsKeyDialog(onDismiss = { googleDialog = false })
 
-    // 仕様書 §8: ACTIVITY_RECOGNITION / POST_NOTIFICATIONS はアプリ初回起動時に要求
-    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {}
-    LaunchedEffect(Unit) {
-        val perms = buildList {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) add(Manifest.permission.ACTIVITY_RECOGNITION)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) add(Manifest.permission.POST_NOTIFICATIONS)
-        }
-        if (perms.isNotEmpty()) permissionLauncher.launch(perms.toTypedArray())
-    }
-
-    Scaffold { padding ->
+    Scaffold(topBar = { com.beatwalk.app.ui.common.BackTopBar("設定", onBack = onBack) }) { padding ->
         Column(
             Modifier
                 .fillMaxSize()
                 .padding(padding)
                 .verticalScroll(rememberScrollState())
-                .padding(20.dp),
+                .padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Text("BeatWalk", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
-            Text("モードを選択してください", color = MaterialTheme.colorScheme.onSurfaceVariant)
-
             when (val s = authState) {
                 is AuthState.ReLoginRequired -> WarningCard("Spotify の再ログインが必要です（${s.reason}）。下の「Spotify 連携」から再ログインしてください。")
                 AuthState.LoggedOut -> WarningCard("Spotify 未連携です。「Spotify 連携」からログインしてください。")
                 else -> Unit
             }
-
-            ModeCard(
-                icon = Icons.Filled.GraphicEq,
-                title = "BPM 連動",
-                description = if (session.running) "計測中・${session.steps} 歩" else "歩くテンポに合わせて自動選曲・再生",
-                highlight = session.running,
-                onClick = onOpenBpm,
-            )
-            ModeCard(
-                icon = Icons.Filled.Map,
-                title = "ナビゲーション",
-                description = "目的地と到着時刻から必要なテンポを計算して誘導",
-                onClick = onOpenNavigation,
-            )
             ModeCard(
                 icon = Icons.Filled.Straighten,
                 title = "キャリブレーション",
@@ -134,6 +110,12 @@ fun HomeScreen(
                 title = "Spotify 連携",
                 description = "ログイン状態・Spotify アプリ接続・連携解除",
                 onClick = onOpenSpotify,
+            )
+            ModeCard(
+                icon = Icons.Filled.Map,
+                title = "Google Maps",
+                description = "Google の API キー（場所の検索・徒歩ルートに使う。なくても使えます）",
+                onClick = { googleDialog = true },
             )
         }
     }

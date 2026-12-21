@@ -92,6 +92,8 @@ import androidx.compose.ui.text.style.TextAlign
 fun BpmScreen(
     onBack: () -> Unit,
     onOpenPlaylists: () -> Unit,
+    /** メイン画面の中に出す（上のバーはメイン画面のものを使う） */
+    embedded: Boolean = false,
     vm: BpmViewModel = hiltViewModel(),
 ) {
     val context = LocalContext.current
@@ -139,11 +141,12 @@ fun BpmScreen(
 
     Scaffold(
         topBar = {
-            BackTopBar("BPM 連動", onBack = onBack) {
+            if (!embedded) BackTopBar("BPM 連動", onBack = onBack) {
                 IconButton(onClick = onOpenPlaylists) { Icon(Icons.Filled.LibraryMusic, contentDescription = "プレイリスト管理") }
             }
         },
         snackbarHost = { SnackbarHost(snackbar) },
+        contentWindowInsets = if (embedded) com.beatwalk.app.ui.home.NoInsets else androidx.compose.material3.ScaffoldDefaults.contentWindowInsets,
     ) { padding ->
         Column(
             Modifier

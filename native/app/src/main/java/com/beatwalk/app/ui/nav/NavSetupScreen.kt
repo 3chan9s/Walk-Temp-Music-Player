@@ -84,9 +84,15 @@ import kotlin.math.roundToInt
 
 /** S-04 ナビゲーション設定画面。仕様書 §4.2.1 */
 @Composable
-fun NavSetupScreen(onBack: () -> Unit, onStarted: () -> Unit, vm: NavSetupViewModel = hiltViewModel()) {
-    // すでにナビ中ならナビ画面へ
-    LaunchedEffect(Unit) { if (vm.navigationActive) onStarted() }
+fun NavSetupScreen(
+    onBack: () -> Unit,
+    onStarted: () -> Unit,
+    /** メイン画面の中に出す（上のバーはメイン画面のものを使う） */
+    embedded: Boolean = false,
+    vm: NavSetupViewModel = hiltViewModel(),
+) {
+    // すでにナビ中ならナビ画面へ（メイン画面の中では、ナビ画面から戻ってきたときにまた飛ばないよう、ボタンを出す）
+    LaunchedEffect(Unit) { if (!embedded && vm.navigationActive) onStarted() }
     val ui by vm.state.collectAsStateWithLifecycle()
     var showTimePicker by remember { mutableStateOf(false) }
 
@@ -107,8 +113,9 @@ fun NavSetupScreen(onBack: () -> Unit, onStarted: () -> Unit, vm: NavSetupViewMo
     // 2 段階: ① 目的地を選んで「ここに決定」 → ② 行き方（徒歩・電車）と到着時刻を選んで「ナビを開始」
     BackHandler(enabled = ui.confirmed) { vm.changeDestination() }
     Scaffold(
+        contentWindowInsets = if (embedded) com.beatwalk.app.ui.home.NoInsets else androidx.compose.material3.ScaffoldDefaults.contentWindowInsets,
         topBar = {
-            BackTopBar(
+            if (!embedded) BackTopBar(
                 title = if (ui.confirmed) "行き方を選ぶ" else "目的地を選ぶ",
                 onBack = { if (ui.confirmed) vm.changeDestination() else onBack() },
             ) {
@@ -117,6 +124,12 @@ fun NavSetupScreen(onBack: () -> Unit, onStarted: () -> Unit, vm: NavSetupViewMo
         },
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
+            if (embedded && vm.navigationActive) {
+                androidx.compose.material3.Button(
+                    onClick = onStarted,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                ) { Text("ナビ中です。ナビの画面に戻る") }
+            }
             if (!ui.confirmed) {
                 SearchBar(ui, vm)
                 if (ui.results.isNotEmpty()) {
