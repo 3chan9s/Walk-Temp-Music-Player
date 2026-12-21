@@ -69,11 +69,16 @@ class EkispertExits @Inject constructor(private val api: EkispertApi) {
     }
 
     /** 駅名（「市ケ谷 Ichigaya」など）と位置 → 駅すぱあとの駅コード（同じ名前の駅が各地にあるので近いもの） */
-    private val codeCache = ConcurrentHashMap<String, String>()
+    private val codeCache = ConcurrentHashMap<String, Pair<String, String>>()
+    private val noStation = ConcurrentHashMap.newKeySet<String>()
 
-    private suspend fun stationCode(stationName: String, near: GeoPoint): String? {
+    private suspend fun stationCode(stationName: String, near: GeoPoint): String? = station(stationName, near)?.first
+
+    /** 駅すぱあとの (駅コード, 駅名)。分からなければ null */
+    private suspend fun station(stationName: String, near: GeoPoint): Pair<String, String>? {
         val name = ExitMatcher.stationQuery(stationName)
-        codeCache[name]?.let { return it.ifEmpty { null } }
+        codeCache[name]?.let { return it }
+        if (name in noStation) return null
         val points = asList(api.station(key, name)["ResultSet"]?.obj()?.get("Point"))
         // 同じ名前の駅が各地にあるので、いちばん近いもの（2 km 以内）
         val code = points.mapNotNull { p ->
@@ -84,8 +89,9 @@ class EkispertExits @Inject constructor(private val api: EkispertApi) {
             val lon = geo?.str("longi_d")?.toDoubleOrNull()
             val d = if (lat != null && lon != null) GeoPoint(lat, lon).distanceTo(near) else Double.MAX_VALUE
             Triple(st.str("code"), st.str("Name"), d)
-        }.filter { it.first != null && it.third < MAX_STATION_DISTANCE_M }.minByOrNull { it.third }?.first
-        codeCache[name] = code.orEmpty()
+        }.filter { it.first != null && it.third < MAX_STATION_DISTANCE_M }.minByOrNull { it.third }
+            ?.let { it.first!! to (it.second ?: name) }
+        if (code != null) codeCache[name] = code else noStation += name
         return code
     }
 
@@ -96,21 +102,15 @@ class EkispertExits @Inject constructor(private val api: EkispertApi) {
     suspend fun fareSearchUrl(itinerary: com.beatwalk.app.data.nav.TransitItinerary): String? {
         if (!available) return null
         val rides = itinerary.rides.filter { !it.bus }.ifEmpty { return null }
-        val from = stationCode(rides.first().from.name, rides.first().from.point) ?: return null
-        val to = stationCode(rides.last().to.name, rides.last().to.point) ?: return null
+        val from = station(rides.first().from.name, rides.first().from.point) ?: return null
+        val to = station(rides.last().to.name, rides.last().to.point) ?: return null
         val all = itinerary.rides
         val via = all.indices.firstOrNull { all.isLineChange(it) && !all[it].bus }
-            ?.let { i -> stationCode(all[i].from.name, all[i].from.point) }
-            ?.takeIf { it != from && it != to }
-        val t = java.time.Instant.ofEpochMilli(rides.first().startMs).atZone(java.time.ZoneId.of("Asia/Tokyo"))
-        val r = api.courseLight(
-            key, from, to,
-            date = t.format(java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd")),
-            time = t.format(java.time.format.DateTimeFormatter.ofPattern("HHmm")),
-            via = via,
-        )
-        return (r["ResultSet"]?.obj()?.get("ResourceURI") as? JsonPrimitive)?.content
-            ?.takeIf { it.startsWith("https://") }
+            ?.let { i -> station(all[i].from.name, all[i].from.point) }
+            ?.takeIf { it.first != from.first && it.first != to.first }
+        // API（search/course/light）が返す URL は古い形で、今の「駅すぱあと for web」では「リダイレクト中」のまま進まない。
+        // 今のサイトの検索結果ページと同じ形の URL を作る
+        return ResultUrl.build(from, to, via, rides.first().startMs)
     }
 
     private fun List<com.beatwalk.app.data.nav.TransitRideLeg>.isLineChange(i: Int): Boolean =
@@ -141,6 +141,21 @@ class EkispertExits @Inject constructor(private val api: EkispertApi) {
 
     private companion object {
         const val MAX_STATION_DISTANCE_M = 2_000.0
+    }
+}
+
+/** 「駅すぱあと for web」の検索結果ページの URL（2026 年 12 月時点のサイトの形） */
+object ResultUrl {
+    fun build(from: Pair<String, String>, to: Pair<String, String>, via: Pair<String, String>?, departMs: Long): String {
+        fun enc(v: String) = java.net.URLEncoder.encode(v, "UTF-8").replace("+", "%20")
+        val params = listOf(
+            "depCode" to from.first, "depName" to from.second,
+            "viaCode" to (via?.first ?: ""), "viaName" to (via?.second ?: ""),
+            "arrCode" to to.first, "arrName" to to.second,
+            "dateTime" to (departMs / 1000).toString(),
+            "searchType" to "departure", "sort" to "time", "ticketType" to "IC",
+        )
+        return "https://roote.ekispert.net/result?" + params.joinToString("&") { (k, v) -> "$k=${enc(v)}" }
     }
 }
 

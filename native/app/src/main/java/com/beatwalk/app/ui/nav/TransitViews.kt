@@ -231,7 +231,7 @@ class EkispertLinkViewModel @javax.inject.Inject constructor(
 @Composable
 fun EkispertFareButton(itinerary: TransitItinerary, vm: EkispertLinkViewModel = androidx.hilt.navigation.compose.hiltViewModel()) {
     if (!vm.available) return
-    val uri = androidx.compose.ui.platform.LocalUriHandler.current
+    val context = androidx.compose.ui.platform.LocalContext.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     var loading by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
     var failed by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
@@ -244,10 +244,10 @@ fun EkispertFareButton(itinerary: TransitItinerary, vm: EkispertLinkViewModel = 
                 scope.launch {
                     val url = vm.url(itinerary)
                     loading = false
-                    if (url == null) failed = true else runCatching { uri.openUri(url) }.onFailure { failed = true }
+                    if (url == null) failed = true else runCatching { openInChrome(context, url) }.onFailure { failed = true }
                 }
             },
-        ) { Text(if (loading) "駅すぱあとを開いています…" else "駅すぱあとで運賃を見る（ブラウザ）") }
+        ) { Text(if (loading) "駅すぱあとを開いています…" else "駅すぱあとで運賃を見る（Chrome）") }
         if (failed) {
             Text(
                 "駅すぱあとで駅が見つからず、開けませんでした",
@@ -255,6 +255,20 @@ fun EkispertFareButton(itinerary: TransitItinerary, vm: EkispertLinkViewModel = 
                 color = MaterialTheme.colorScheme.error,
             )
         }
+    }
+}
+
+/**
+ * Chrome で開く（端末に最初から入っている古いブラウザでは、今の駅すぱあとのサイトが読み込み中のまま止まるため）。
+ * Chrome がなければ、いつものブラウザで開く
+ */
+private fun openInChrome(context: android.content.Context, url: String) {
+    val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))
+        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+    try {
+        context.startActivity(android.content.Intent(intent).setPackage("com.android.chrome"))
+    } catch (e: android.content.ActivityNotFoundException) {
+        context.startActivity(intent)
     }
 }
 
