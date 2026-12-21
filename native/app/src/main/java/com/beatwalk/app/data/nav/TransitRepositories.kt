@@ -67,6 +67,8 @@ data class TransitItinerary(
     val startMs: Long,
     val endMs: Long,
     val legs: List<TransitLeg>,
+    /** ルート検索サービスが返したルート全体の運賃（円。Google のルートのみ。分からなければ null） */
+    val totalFareYen: Int? = null,
 ) {
     val rides: List<TransitRideLeg> get() = legs.filterIsInstance<TransitRideLeg>()
     /** 乗り換え（路線が変わる）の回数。同じ路線の電車への乗り継ぎ・直通は数えない */

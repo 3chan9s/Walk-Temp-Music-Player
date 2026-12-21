@@ -98,11 +98,16 @@ class SwitchingTransitRepository @Inject constructor(
         fromStopId: String?,
     ): List<TransitItinerary> {
         if (fromStopId != null) return transitous.plan(from, to, timeMs, arriveBy, withBus, fromStopId)
-        return withGoogle(
-            keys, status,
-            { k -> google.transit(k, from, to, timeMs, arriveBy, withBus) },
-            { transitous.plan(from, to, timeMs, arriveBy, withBus, null) },
-        )
+        return try {
+            withGoogle(
+                keys, status,
+                { k -> google.transit(k, from, to, timeMs, arriveBy, withBus) },
+                { transitous.plan(from, to, timeMs, arriveBy, withBus, null) },
+            )
+        } catch (e: RouteNotFoundException) {
+            // Google Maps Platform は日本の電車ルートを返さない（空の答えになる）ので、Transitous で探す
+            transitous.plan(from, to, timeMs, arriveBy, withBus, null)
+        }
     }
 
     override suspend fun stationsNear(at: GeoPoint): List<TransitStop> = transitous.stationsNear(at)

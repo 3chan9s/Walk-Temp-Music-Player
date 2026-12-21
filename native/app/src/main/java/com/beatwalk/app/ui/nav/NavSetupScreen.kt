@@ -462,7 +462,14 @@ private fun TransitSection(ui: NavSetupUiState, vm: NavSetupViewModel) {
             ItineraryList(
                 ui.itineraries, ui.selectedItinerary, vm::selectItinerary,
                 // 普通に歩くと間に合わない便: 早歩きのテンポ
-                hurryBpm = { itin -> if (vm.needsHurry(itin)) vm.stationPlanFor(itin)?.requiredBpm?.roundToInt() else null },
+                hurryBpm = { itin ->
+                    if (!vm.needsHurry(itin)) null
+                    else vm.stationPlanFor(itin)?.let { p ->
+                        // 発車時刻を過ぎた・早歩きでも無理な便は「もう間に合いません」（無限大の BPM を出さない）
+                        if (p.advice == PaceAdvice.OVERDUE || p.advice == PaceAdvice.TOO_FAST || !p.requiredBpm.isFinite()) MISSED
+                        else p.requiredBpm.roundToInt()
+                    }
+                },
                 onDetail = { i -> detail = i },
                 fares = ui.fares,
                 alerts = ui.alerts,

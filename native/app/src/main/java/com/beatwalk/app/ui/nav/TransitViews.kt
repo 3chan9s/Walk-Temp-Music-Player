@@ -35,6 +35,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
+import androidx.compose.ui.text.withStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -62,7 +64,7 @@ fun ItineraryList(
     itineraries: List<TransitItinerary>,
     selected: Int?,
     onSelect: (Int) -> Unit,
-    /** 普通に歩くと間に合わない便なら、間に合う早歩きのテンポ（BPM） */
+    /** 普通に歩くと間に合わない便なら、間に合う早歩きのテンポ（BPM）。もう間に合わない便は MISSED */
     hurryBpm: (TransitItinerary) -> Int? = { null },
     /** 「詳細」を押したとき（null なら出さない） */
     onDetail: ((Int) -> Unit)? = null,
@@ -97,68 +99,48 @@ fun ItineraryList(
                         color = SpotifyGreen,
                     )
                 } else if (walk != null) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.DirectionsWalk, null, Modifier.size(20.dp),
-                            tint = if (hurry != null) HURRY_COLOR else MaterialTheme.colorScheme.onSurfaceVariant,
+                    val walkMin = minutes(walk.endMs - walk.startMs)
+                    when {
+                        hurry == MISSED -> IconLine(
+                            Icons.AutoMirrored.Filled.DirectionsWalk, MaterialTheme.colorScheme.error,
+                            "この便にはもう間に合いません", MaterialTheme.typography.bodyMedium, MaterialTheme.colorScheme.error,
+                            "（駅まで徒歩 ${walkMin} 分）",
                         )
-                        if (hurry != null) {
-                            Text(
-                                " 今すぐ早歩き ${hurry} BPM で間に合う",
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = HURRY_COLOR,
-                            )
-                            Text(
-                                "（普通に歩くと ${minutes(walk.endMs - walk.startMs)} 分）",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        } else {
-                            Text(
-                                " ${transitClock(walk.startMs)} 歩き出す",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                            )
-                            Text(
-                                "（駅まで徒歩 ${minutes(walk.endMs - walk.startMs)} 分${walk.entrance?.let { e -> "・$e" } ?: ""}）",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
+                        hurry != null -> IconLine(
+                            Icons.AutoMirrored.Filled.DirectionsWalk, HURRY_COLOR,
+                            "今すぐ早歩き ${hurry} BPM で間に合う", MaterialTheme.typography.bodyMedium, HURRY_COLOR,
+                            "（普通に歩くと ${walkMin} 分）",
+                        )
+                        else -> IconLine(
+                            Icons.AutoMirrored.Filled.DirectionsWalk, MaterialTheme.colorScheme.onSurfaceVariant,
+                            "${transitClock(walk.startMs)} 歩き出す", MaterialTheme.typography.titleSmall, null,
+                            "（駅まで徒歩 ${walkMin} 分${walk.entrance?.let { e -> "・$e" } ?: ""}）",
+                        )
                     }
                 }
                 // 大きく: 電車の発車 → 電車の到着（降りる駅）
                 val first = it.rides.firstOrNull()
                 val last = it.rides.lastOrNull()
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(if (first?.bus == true) Icons.Filled.DirectionsBus else Icons.Filled.Train, null, Modifier.size(20.dp), tint = lineColor(first?.color))
-                    Text(
-                        " ${first?.let { r -> transitClock(r.startMs) } ?: "--"} 発 → ${last?.let { r -> transitClock(r.endMs) } ?: "--"} 着",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    if (first != null && last != null) {
-                        Text(
-                          "（電車 ${minutes(last.endMs - first.startMs)} 分）",
-                          style = MaterialTheme.typography.bodySmall,
-                          color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
+                IconLine(
+                    if (first?.bus == true) Icons.Filled.DirectionsBus else Icons.Filled.Train, lineColor(first?.color),
+                    "${first?.let { r -> transitClock(r.startMs) } ?: "--"} 発 → ${last?.let { r -> transitClock(r.endMs) } ?: "--"} 着",
+                    MaterialTheme.typography.titleMedium, null,
+                    if (first != null && last != null) "（${if (it.rides.all { r -> r.bus }) "バス" else "電車"} ${minutes(last.endMs - first.startMs)} 分）" else null,
+                )
                 // 降りてから歩く時間と、目的地に着く時刻
                 if (last != null) {
                     val walkAfterMin = minutes(it.endMs - last.endMs)
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.AutoMirrored.Filled.DirectionsWalk, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(verticalAlignment = Alignment.Top) {
+                        Icon(Icons.AutoMirrored.Filled.DirectionsWalk, null, Modifier.padding(top = 1.dp).size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text(
-                            if (walkAfterMin > 0) " 降りて徒歩 ${walkAfterMin} 分 → " else " 駅が目的地 → ",
+                            androidx.compose.ui.text.buildAnnotatedString {
+                                append(if (walkAfterMin > 0) " 降りて徒歩 ${walkAfterMin} 分 → " else " 駅が目的地 → ")
+                                withStyle(MaterialTheme.typography.titleSmall.toSpanStyle().copy(fontWeight = FontWeight.Bold)) {
+                                    append("目的地 ${transitClock(it.endMs)} 着")
+                                }
+                            },
                             style = MaterialTheme.typography.bodyMedium,
-                        )
-                        Text(
-                            "目的地 ${transitClock(it.endMs)} 着",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f),
                         )
                     }
                 }
@@ -219,9 +201,59 @@ fun ItineraryDetailSheet(
             fareSummary(itinerary, fare)?.let {
                 Text(it, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
             }
+            EkispertFareButton(itinerary)
             ItinerarySteps(itinerary, exit, expandStops = true, fare = fare, currentTripId = currentTripId, alerts = alerts)
             HorizontalDivider()
             TransitAttribution()
+        }
+    }
+}
+
+/** 駅すぱあとのリンク（フリープランは結果ページの URL だけが取れる） */
+@dagger.hilt.android.lifecycle.HiltViewModel
+class EkispertLinkViewModel @javax.inject.Inject constructor(
+    private val ekispert: com.beatwalk.app.data.nav.ekispert.EkispertExits,
+) : androidx.lifecycle.ViewModel() {
+    val available: Boolean get() = ekispert.available
+    suspend fun url(itinerary: TransitItinerary): String? = try {
+        ekispert.fareSearchUrl(itinerary)
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        null
+    }
+}
+
+/**
+ * 「駅すぱあとで運賃を見る」。押すとブラウザで、乗る駅から降りる駅までの検索結果（全社の運賃入り）を開く。
+ * 駅すぱあとのキーがなければ出さない
+ */
+@Composable
+fun EkispertFareButton(itinerary: TransitItinerary, vm: EkispertLinkViewModel = androidx.hilt.navigation.compose.hiltViewModel()) {
+    if (!vm.available) return
+    val uri = androidx.compose.ui.platform.LocalUriHandler.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var loading by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    var failed by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    Column {
+        androidx.compose.material3.OutlinedButton(
+            enabled = !loading,
+            onClick = {
+                loading = true
+                failed = false
+                scope.launch {
+                    val url = vm.url(itinerary)
+                    loading = false
+                    if (url == null) failed = true else runCatching { uri.openUri(url) }.onFailure { failed = true }
+                }
+            },
+        ) { Text(if (loading) "駅すぱあとを開いています…" else "駅すぱあとで運賃を見る（ブラウザ）") }
+        if (failed) {
+            Text(
+                "駅すぱあとで駅が見つからず、開けませんでした",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
         }
     }
 }
@@ -245,6 +277,40 @@ fun itineraryMapLines(itinerary: TransitItinerary?, ridesOnly: Boolean = false):
             else -> if (ridesOnly) null else com.beatwalk.app.ui.nav.map.MapLine(leg.points, WALK_LINE_RGB, dashed = true)
         }
     }
+
+/** hurryBpm が返す「もう間に合わない」 */
+const val MISSED = -1
+
+/**
+ * アイコン＋太字の本文＋小さい補足を 1 つの文として並べる。
+ * 横に別々の Text を並べると、本文が長いときに補足が 1 文字ずつ縦に折り返されるため
+ */
+@Composable
+private fun IconLine(
+    icon: ImageVector,
+    iconTint: Color,
+    main: String,
+    mainStyle: androidx.compose.ui.text.TextStyle,
+    mainColor: Color?,
+    note: String?,
+) {
+    val noteColor = MaterialTheme.colorScheme.onSurfaceVariant
+    val noteSize = MaterialTheme.typography.bodySmall.fontSize
+    Row(verticalAlignment = Alignment.Top) {
+        Icon(icon, null, Modifier.padding(top = 1.dp).size(20.dp), tint = iconTint)
+        Text(
+            androidx.compose.ui.text.buildAnnotatedString {
+                withStyle(androidx.compose.ui.text.SpanStyle(fontWeight = FontWeight.Bold, color = mainColor ?: Color.Unspecified)) {
+                    append(" ")
+                    append(main)
+                }
+                note?.let { n -> withStyle(androidx.compose.ui.text.SpanStyle(color = noteColor, fontSize = noteSize, fontWeight = FontWeight.Normal)) { append(n) } }
+            },
+            style = mainStyle,
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
 
 private const val DEFAULT_LINE_RGB = 0x5C6BC0
 /** 「早歩きで間に合う」の文字色（オレンジ） */
@@ -330,9 +396,10 @@ fun AlertText(a: com.beatwalk.app.data.nav.LineAlert, modifier: Modifier = Modif
 }
 
 fun fareSummary(itinerary: TransitItinerary, fare: com.beatwalk.app.data.nav.ItineraryFare?): String? {
-    fare ?: return null
-    if (fare.parts.isEmpty()) return null
-    fare.icTotal?.let { return "IC ${yen(it)}" }
+    // 鉄道会社の公式データ（ODPT）で全区間分かればそれ。分からない区間があり、Google の運賃があればそちら
+    fare?.icTotal?.takeIf { fare.parts.isNotEmpty() }?.let { return "IC ${yen(it)}" }
+    itinerary.totalFareYen?.let { return "運賃 ${yen(it)}（Google）" }
+    if (fare == null || fare.parts.isEmpty()) return null
     val known = fare.knownIcTotal
     return if (known > 0) "運賃 IC ${yen(known)}＋不明分" else "運賃 データなし"
 }

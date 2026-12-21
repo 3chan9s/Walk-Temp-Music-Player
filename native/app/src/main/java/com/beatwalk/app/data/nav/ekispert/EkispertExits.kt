@@ -28,6 +28,20 @@ interface EkispertApi {
         @Query("gcs") gcs: String = "wgs84",
     ): JsonObject
 
+    /** 経路検索（フリープランは結果ページの URL だけが返る） */
+    @GET("v1/json/search/course/light")
+    suspend fun courseLight(
+        @Query("key") key: String,
+        @Query("from") from: String,
+        @Query("to") to: String,
+        /** yyyyMMdd */
+        @Query("date") date: String,
+        /** HHmm */
+        @Query("time") time: String,
+        @Query("searchType") searchType: String = "departure",
+        @Query("via") via: String? = null,
+    ): JsonObject
+
     @GET("v1/json/station/info")
     suspend fun stationInfo(
         @Query("key") key: String,
@@ -54,9 +68,12 @@ class EkispertExits @Inject constructor(private val api: EkispertApi) {
         return ExitMatcher.best(exits, destination.name, destination.address)
     }
 
-    private suspend fun exits(stationName: String, near: GeoPoint): List<EkispertExit> {
+    /** 駅名（「市ケ谷 Ichigaya」など）と位置 → 駅すぱあとの駅コード（同じ名前の駅が各地にあるので近いもの） */
+    private val codeCache = ConcurrentHashMap<String, String>()
+
+    private suspend fun stationCode(stationName: String, near: GeoPoint): String? {
         val name = ExitMatcher.stationQuery(stationName)
-        cache[name]?.let { return it }
+        codeCache[name]?.let { return it.ifEmpty { null } }
         val points = asList(api.station(key, name)["ResultSet"]?.obj()?.get("Point"))
         // 同じ名前の駅が各地にあるので、いちばん近いもの（2 km 以内）
         val code = points.mapNotNull { p ->
@@ -68,7 +85,41 @@ class EkispertExits @Inject constructor(private val api: EkispertApi) {
             val d = if (lat != null && lon != null) GeoPoint(lat, lon).distanceTo(near) else Double.MAX_VALUE
             Triple(st.str("code"), st.str("Name"), d)
         }.filter { it.first != null && it.third < MAX_STATION_DISTANCE_M }.minByOrNull { it.third }?.first
-            ?: return emptyList<EkispertExit>().also { cache[name] = it }
+        codeCache[name] = code.orEmpty()
+        return code
+    }
+
+    /**
+     * 駅すぱあとのサイトで、このルートの乗る駅から降りる駅までを検索した結果ページの URL。
+     * 最初の乗換駅を経由地にして、なるべく同じ経路になるようにする。分からなければ null
+     */
+    suspend fun fareSearchUrl(itinerary: com.beatwalk.app.data.nav.TransitItinerary): String? {
+        if (!available) return null
+        val rides = itinerary.rides.filter { !it.bus }.ifEmpty { return null }
+        val from = stationCode(rides.first().from.name, rides.first().from.point) ?: return null
+        val to = stationCode(rides.last().to.name, rides.last().to.point) ?: return null
+        val all = itinerary.rides
+        val via = all.indices.firstOrNull { all.isLineChange(it) && !all[it].bus }
+            ?.let { i -> stationCode(all[i].from.name, all[i].from.point) }
+            ?.takeIf { it != from && it != to }
+        val t = java.time.Instant.ofEpochMilli(rides.first().startMs).atZone(java.time.ZoneId.of("Asia/Tokyo"))
+        val r = api.courseLight(
+            key, from, to,
+            date = t.format(java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd")),
+            time = t.format(java.time.format.DateTimeFormatter.ofPattern("HHmm")),
+            via = via,
+        )
+        return (r["ResultSet"]?.obj()?.get("ResourceURI") as? JsonPrimitive)?.content
+            ?.takeIf { it.startsWith("https://") }
+    }
+
+    private fun List<com.beatwalk.app.data.nav.TransitRideLeg>.isLineChange(i: Int): Boolean =
+        i > 0 && !this[i].interlined && this[i].lineName != this[i - 1].lineName
+
+    private suspend fun exits(stationName: String, near: GeoPoint): List<EkispertExit> {
+        val name = ExitMatcher.stationQuery(stationName)
+        cache[name]?.let { return it }
+        val code = stationCode(stationName, near) ?: return emptyList<EkispertExit>().also { cache[name] = it }
         val info = api.stationInfo(key, code)["ResultSet"]?.obj()?.get("Information")?.obj()
         val exits = asList(info?.get("Exit")).mapNotNull { e ->
             val o = e.obj() ?: return@mapNotNull null

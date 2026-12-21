@@ -184,12 +184,18 @@ data class GStep(
 
 @Serializable data class GLeg(val steps: List<GStep> = emptyList())
 
+/** 金額（units は整数部の文字列、nanos は 10 億分の 1 単位） */
+@Serializable data class GMoney(val currencyCode: String? = null, val units: String? = null, val nanos: Int? = null)
+@Serializable data class GTravelAdvisory(val transitFare: GMoney? = null)
+
 @Serializable
 data class GRoute(
     val distanceMeters: Double? = null,
     val duration: String? = null,
     val polyline: GPolyline? = null,
     val legs: List<GLeg> = emptyList(),
+    /** 電車ルートの運賃（ルート全体） */
+    val travelAdvisory: GTravelAdvisory? = null,
 )
 
 @Serializable data class ComputeRoutesResponse(val routes: List<GRoute> = emptyList())
@@ -245,7 +251,7 @@ class GoogleMapsServices @Inject constructor(
                 key,
                 "routes.legs.steps.travelMode,routes.legs.steps.distanceMeters,routes.legs.steps.staticDuration," +
                     "routes.legs.steps.polyline.encodedPolyline,routes.legs.steps.startLocation,routes.legs.steps.endLocation," +
-                    "routes.legs.steps.transitDetails",
+                    "routes.legs.steps.transitDetails,routes.travelAdvisory.transitFare",
                 ComputeRoutesRequest(
                     waypoint(from), waypoint(to), travelMode = "TRANSIT", computeAlternativeRoutes = true,
                     departureTime = if (arriveBy) null else time,
@@ -296,7 +302,11 @@ class GoogleMapsServices @Inject constructor(
             val pts = w.points.ifEmpty { mutableListOf(fromStop.point, toStop.point) }.let { if (it.size < 2) listOf(fromStop.point, toStop.point) else it }
             legs += TransitWalkLeg(fromStop, toStop, start, end, pts, w.distanceM)
         }
-        return TransitItinerary(legs.first().startMs, legs.last().endMs, legs)
+        val fare = route.travelAdvisory?.transitFare
+            ?.takeIf { it.currencyCode == null || it.currencyCode == "JPY" }
+            ?.let { (it.units?.toLongOrNull() ?: 0L) + if ((it.nanos ?: 0) > 0) 1 else 0 }
+            ?.takeIf { it > 0 }?.toInt()
+        return TransitItinerary(legs.first().startMs, legs.last().endMs, legs, totalFareYen = fare)
     }
 
     private fun toRide(s: GStep): TransitRideLeg? {
